@@ -1,4 +1,6 @@
-import { LeaderboardView } from '../page'
+import { connection } from 'next/server'
+import { LeaderboardView } from '@/components/leaderboard/LeaderboardView'
+import { getServerLeaderboard } from '@/lib/data/server-leaderboard'
 import { createPageMetadata } from '@/lib/seo'
 
 export const metadata = createPageMetadata(
@@ -7,6 +9,8 @@ export const metadata = createPageMetadata(
   '/leaderboard/monthly'
 )
 
-export default function MonthlyLeaderboardPage() {
-  return <LeaderboardView period="monthly" />
+export default async function MonthlyLeaderboardPage() {
+  await connection()
+  const initialResult = await getServerLeaderboard('monthly')
+  return <LeaderboardView period="monthly" initialResult={initialResult} />
 }

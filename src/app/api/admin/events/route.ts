@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { fetchAdminEventsData } from '@/lib/admin-events'
-import { isAdminTokenValid } from '@/lib/admin-auth'
+import { isAdminRequestAuthorized } from '@/lib/admin-auth'
 import { createSupabaseAdminClient } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
+
+class ValidationError extends Error {}
 
 interface EventInput {
   id?: string
@@ -18,21 +20,17 @@ interface EventInput {
 
 function unauthorized() {
   return NextResponse.json(
-    { error: 'Invalid or missing admin_token.' },
+    { error: 'Unauthorized.' },
     { status: 401, headers: { 'Cache-Control': 'no-store' } }
   )
 }
 
-function validateRequest(request: NextRequest) {
-  return isAdminTokenValid(request.nextUrl.searchParams.get('admin_token'))
-}
-
 function parseDate(value: unknown, field: string) {
   if (value === null || value === undefined || value === '') return null
-  if (typeof value !== 'string') throw new Error(`${field} must be a valid date.`)
+  if (typeof value !== 'string') throw new ValidationError(`${field} must be a valid date.`)
 
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) throw new Error(`${field} must be a valid date.`)
+  if (Number.isNaN(date.getTime())) throw new ValidationError(`${field} must be a valid date.`)
   return date.toISOString()
 }
 
@@ -44,22 +42,22 @@ function parseEventInput(input: EventInput) {
   const startsAt = parseDate(input.starts_at, 'Start date')
   const endsAt = parseDate(input.ends_at, 'End date')
 
-  if (!name) throw new Error('Event name is required.')
+  if (!name) throw new ValidationError('Event name is required.')
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
-    throw new Error('Slug must contain lowercase letters, numbers, and single hyphens only.')
+    throw new ValidationError('Slug must contain lowercase letters, numbers, and single hyphens only.')
   }
   if (startsAt && endsAt && new Date(startsAt) > new Date(endsAt)) {
-    throw new Error('End date must be after the start date.')
+    throw new ValidationError('End date must be after the start date.')
   }
   if (bannerUrl) {
     let parsedUrl: URL
     try {
       parsedUrl = new URL(bannerUrl)
     } catch {
-      throw new Error('Banner URL must be a valid http(s) URL.')
+      throw new ValidationError('Banner URL must be a valid http(s) URL.')
     }
     if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-      throw new Error('Banner URL must be a valid http(s) URL.')
+      throw new ValidationError('Banner URL must be a valid http(s) URL.')
     }
   }
 
@@ -75,20 +73,25 @@ function parseEventInput(input: EventInput) {
 }
 
 function errorResponse(error: unknown, fallback: string) {
+  if (error instanceof ValidationError || error instanceof SyntaxError) {
+    return NextResponse.json(
+      { error: error instanceof SyntaxError ? 'Invalid request payload.' : error.message },
+      { status: 400 }
+    )
+  }
+
   const record = typeof error === 'object' && error !== null
-    ? error as { message?: unknown; code?: unknown }
+    ? error as { code?: unknown }
     : null
-  const message = error instanceof Error
-    ? error.message
-    : typeof record?.message === 'string'
-      ? record.message
-      : fallback
-  const status = record?.code === '23505' || message.includes('duplicate key') ? 409 : 400
-  return NextResponse.json({ error: message }, { status })
+  if (record?.code === '23505') {
+    return NextResponse.json({ error: 'An event with this slug already exists.' }, { status: 409 })
+  }
+
+  return NextResponse.json({ error: fallback }, { status: 500 })
 }
 
 export async function GET(request: NextRequest) {
-  if (!validateRequest(request)) return unauthorized()
+  if (!isAdminRequestAuthorized(request)) return unauthorized()
 
   try {
     const data = await fetchAdminEventsData()
@@ -100,7 +103,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!validateRequest(request)) return unauthorized()
+  if (!isAdminRequestAuthorized(request)) return unauthorized()
 
   try {
     const payload = parseEventInput(await request.json() as EventInput)
@@ -119,11 +122,11 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  if (!validateRequest(request)) return unauthorized()
+  if (!isAdminRequestAuthorized(request)) return unauthorized()
 
   try {
     const input = await request.json() as EventInput
-    if (!input.id) throw new Error('Event id is required.')
+    if (!input.id) throw new ValidationError('Event id is required.')
 
     const payload = parseEventInput(input)
     const { error } = await createSupabaseAdminClient()
@@ -140,7 +143,7 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  if (!validateRequest(request)) return unauthorized()
+  if (!isAdminRequestAuthorized(request)) return unauthorized()
 
   const eventId = request.nextUrl.searchParams.get('id')
   if (!eventId) return NextResponse.json({ error: 'Event id is required.' }, { status: 400 })

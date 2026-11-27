@@ -44,21 +44,16 @@ export const Subject = {
     const natW = img instanceof HTMLImageElement ? img.naturalWidth : img.width;
     const natH = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
     const boardArea = boardW * boardH;
-    let w = natW,
-      h = natH;
     const MAX_SIDE = 0.65;
-    let scale = 1;
-    while (
-      (w * h) / boardArea > SUBJECT_AREA_RATIO ||
-      w > boardW * MAX_SIDE ||
-      h > boardH * MAX_SIDE
-    ) {
-      scale -= 0.01;
-      w = Math.round(natW * scale);
-      h = Math.round(natH * scale);
-      if (scale < 0.05) break;
-    }
-    return Subject.createSized(img, Math.max(40, w), Math.max(40, h));
+    const scale = Math.min(
+      1,
+      Math.sqrt((boardArea * SUBJECT_AREA_RATIO) / (natW * natH)),
+      (boardW * MAX_SIDE) / natW,
+      (boardH * MAX_SIDE) / natH
+    );
+    const w = Math.max(40, Math.round(natW * scale));
+    const h = Math.max(40, Math.round(natH * scale));
+    return Subject.createSized(img, w, h);
   },
 
   // 指定逻辑尺寸创建（供优化器使用）

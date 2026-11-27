@@ -391,30 +391,55 @@ export async function fetchCategoryPuzzlePage(options: {
   }
 }
 
-export async function fetchThemes(): Promise<PublicTheme[]> {
-  const [themesResult, relationsResult] = await Promise.all([
-    supabase
-      .from('themes')
-      .select('id, name, slug, description, emoji, image_url, sort_order, is_featured, updated_at')
-      .eq('is_active', true)
-      .order('sort_order', { ascending: true }),
-    supabase.from('puzzle_themes').select('theme_id'),
-  ])
+export function sanitizeSearchTerm(raw: string | undefined): string {
+  if (!raw) return ''
+  return raw
+    .trim()
+    .replace(/[(),]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replaceAll('\\', '\\\\')
+    .replaceAll('%', '\\%')
+    .replaceAll('_', '\\_')
+}
+
+export async function fetchThemes({ client = supabase, strict = false }: PublicReadOptions = {}): Promise<PublicTheme[]> {
+  const themesResult = await client
+    .from('themes')
+    .select('id, name, slug, description, emoji, image_url, sort_order, is_featured, updated_at')
+    .eq('is_active', true)
+    .order('sort_order', { ascending: true })
 
   if (themesResult.error) {
+    if (strict && themesResult.error.code !== '42P01') throw themesResult.error
     if (themesResult.error.code !== '42P01') {
       console.error('Failed to fetch themes:', themesResult.error.message)
     }
     return []
   }
 
-  const counts = (relationsResult.data ?? []).reduce<Record<string, number>>(
-    (result, relation) => {
-      result[relation.theme_id] = (result[relation.theme_id] ?? 0) + 1
-      return result
-    },
-    {}
-  )
+  const counts: Record<string, number> = {}
+  const pageSize = 1000
+  for (let from = 0; ; from += pageSize) {
+    const relationsResult = await client
+      .from('puzzle_themes')
+      .select('theme_id')
+      .range(from, from + pageSize - 1)
+
+    if (relationsResult.error) {
+      if (strict && relationsResult.error.code !== '42P01') throw relationsResult.error
+      if (relationsResult.error.code !== '42P01') {
+        console.error('Failed to fetch theme relations:', relationsResult.error.message)
+      }
+      break
+    }
+
+    const rows = relationsResult.data ?? []
+    for (const relation of rows) {
+      counts[relation.theme_id] = (counts[relation.theme_id] ?? 0) + 1
+    }
+    if (rows.length < pageSize) break
+  }
 
   return ((themesResult.data ?? []) as PublicThemeRow[]).map((theme) => ({
     id: theme.id,
@@ -510,7 +535,7 @@ export async function fetchPuzzles(options: {
     categoryIds = categories.map((category) => category.id)
   }
 
-  const search = options.search?.trim().replaceAll('%', '\\%').replaceAll('_', '\\_')
+  const search = sanitizeSearchTerm(options.search)
 
   let { data, error } = await runQuery(PUZZLE_SELECT)
 
@@ -596,9 +621,97 @@ export async function fetchPuzzlesByThemeSlug(
     .sort((a, b) => (order.get(a.uuid) ?? 0) - (order.get(b.uuid) ?? 0))
 }
 
-export async function fetchPuzzleBySlug(slug: string): Promise<PublicPuzzle | null> {
+export async function fetchPuzzlesBySlugs(
+  slugs: string[],
+  { client = supabase }: PublicReadOptions = {}
+): Promise<PublicPuzzle[]> {
+  const uniqueSlugs = [...new Set(slugs.map((s) => s.trim()).filter(Boolean))]
+  if (uniqueSlugs.length === 0) return []
+
   const publishedBefore = new Date().toISOString()
-  let { data, error } = await supabase
+  let { data, error } = await client
+    .from('puzzles')
+    .select(PUZZLE_SELECT)
+    .in('slug', uniqueSlugs)
+    .eq('is_active', true)
+    .not('publish_at', 'is', null)
+    .lte('publish_at', publishedBefore)
+
+  if (error?.message.toLowerCase().includes('weekly_plays_count')) {
+    const fallback = await client
+      .from('puzzles')
+      .select(PUZZLE_SELECT_WITHOUT_WEEKLY)
+      .in('slug', uniqueSlugs)
+      .eq('is_active', true)
+      .not('publish_at', 'is', null)
+      .lte('publish_at', publishedBefore)
+    data = fallback.data as typeof data
+    error = fallback.error
+  }
+
+  if (error) {
+    console.error('Failed to fetch puzzles by slugs:', error.message)
+    return []
+  }
+
+  return ((data ?? []) as unknown as PuzzleRow[]).map(mapPuzzle)
+}
+
+export interface SitemapPuzzleEntry {
+  slug: string
+  image_url: string
+  updated_at: string
+}
+
+export async function fetchAllSitemapPuzzles(
+  { client = supabase }: PublicReadOptions = {}
+): Promise<SitemapPuzzleEntry[]> {
+  const publishedBefore = new Date().toISOString()
+  const entries: SitemapPuzzleEntry[] = []
+  const pageSize = 1000
+
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await client
+      .from('puzzles')
+      .select('slug, image_url, updated_at, created_at')
+      .eq('is_active', true)
+      .not('publish_at', 'is', null)
+      .lte('publish_at', publishedBefore)
+      .order('publish_at', { ascending: false, nullsFirst: false })
+      .order('id', { ascending: true })
+      .range(from, from + pageSize - 1)
+
+    if (error) {
+      console.error('Failed to fetch sitemap puzzles:', error.message)
+      break
+    }
+
+    const rows = (data ?? []) as Array<{
+      slug: string
+      image_url: string
+      updated_at: string | null
+      created_at: string | null
+    }>
+    for (const row of rows) {
+      entries.push({
+        slug: row.slug,
+        image_url: row.image_url,
+        updated_at: row.updated_at ?? row.created_at ?? new Date(0).toISOString(),
+      })
+    }
+
+    if (rows.length < pageSize) break
+  }
+
+  return entries
+}
+
+export async function fetchPuzzleBySlug(
+  slug: string,
+  { client = supabase, strict = false }: PublicReadOptions = {}
+): Promise<PublicPuzzle | null> {
+  const publishedBefore = new Date().toISOString()
+  let { data, error } = await client
     .from('puzzles')
     .select(PUZZLE_SELECT)
     .eq('slug', slug)
@@ -608,7 +721,7 @@ export async function fetchPuzzleBySlug(slug: string): Promise<PublicPuzzle | nu
     .maybeSingle()
 
   if (error?.message.toLowerCase().includes('weekly_plays_count')) {
-    const fallback = await supabase
+    const fallback = await client
       .from('puzzles')
       .select(PUZZLE_SELECT_WITHOUT_WEEKLY)
       .eq('slug', slug)
@@ -621,6 +734,7 @@ export async function fetchPuzzleBySlug(slug: string): Promise<PublicPuzzle | nu
   }
 
   if (error) {
+    if (strict) throw error
     console.error('Failed to fetch puzzle:', error.message)
     return null
   }
@@ -680,9 +794,11 @@ export async function fetchDailyPuzzle(today = new Date().toISOString().slice(0,
   }
 }
 
-export async function fetchDailyHistory(limit = 12): Promise<DailyPuzzle[]> {
-  const today = new Date().toISOString().slice(0, 10)
-  const { data, error } = await supabase
+export async function fetchDailyHistory(
+  limit = 12,
+  { client = supabase, strict = false, today = new Date().toISOString().slice(0, 10) }: PublicReadOptions & { today?: string } = {}
+): Promise<DailyPuzzle[]> {
+  const { data, error } = await client
     .from('daily_challenges')
     .select(`id, challenge_date, title, description, puzzles(${PUZZLE_SELECT_WITHOUT_WEEKLY})`)
     .lte('challenge_date', today)
@@ -690,6 +806,7 @@ export async function fetchDailyHistory(limit = 12): Promise<DailyPuzzle[]> {
     .limit(limit)
 
   if (error) {
+    if (strict) throw error
     console.error('Failed to fetch daily history:', error.message)
     return []
   }

@@ -18,16 +18,28 @@ export class SnapIndicator {
   private layer: Container;
   private tweens: TweenRunner;
   private pending: ReturnType<typeof setTimeout>[] = [];
+  private destroyed = false;
+  private isPaused?: () => boolean;
+  private onSpawn?: () => void;
 
-  constructor(layer: Container, tweens: TweenRunner) {
+  constructor(
+    layer: Container,
+    tweens: TweenRunner,
+    opts?: { isPaused?: () => boolean; onSpawn?: () => void }
+  ) {
     this.layer = layer;
     this.tweens = tweens;
+    this.isPaused = opts?.isPaused;
+    this.onSpawn = opts?.onSpawn;
   }
 
   /** 在世界坐标接缝处播放一对箭头动画 */
   show(e: SnapEvent, scale = 1) {
     const timer = setTimeout(() => {
+      this.pending = this.pending.filter((item) => item !== timer);
+      if (this.destroyed || this.isPaused?.()) return;
       this.spawn(e, scale);
+      this.onSpawn?.();
     }, APPEAR_DELAY);
     this.pending.push(timer);
   }
@@ -70,6 +82,7 @@ export class SnapIndicator {
   }
 
   destroy() {
+    this.destroyed = true;
     for (const t of this.pending) clearTimeout(t);
     this.pending = [];
   }

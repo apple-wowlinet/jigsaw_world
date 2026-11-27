@@ -115,18 +115,23 @@ export function listPuzzleSaves(): PuzzleSaveSummary[] {
         continue;
       }
 
-      const groupSizes = new Map<number, number>();
-      let connectedPieces = 1;
+      const groups = new Set<number>();
+      let standalone = 0;
+      let connectedPieces = 0;
       for (const piece of save.pieces) {
-        if (piece.g <= 0) continue;
-        const groupSize = (groupSizes.get(piece.g) ?? 0) + 1;
-        groupSizes.set(piece.g, groupSize);
-        connectedPieces = Math.max(connectedPieces, groupSize);
+        if (piece.g > 0) {
+          groups.add(piece.g);
+          connectedPieces++;
+        } else {
+          standalone++;
+        }
       }
 
       const totalPieces = save.pieces.length;
+      const groupCount = groups.size + standalone;
+      const merged = totalPieces - groupCount;
       const progressPercent = totalPieces > 1
-        ? Math.round(((connectedPieces - 1) / (totalPieces - 1)) * 99)
+        ? Math.min(99, Math.max(0, Math.round((merged / (totalPieces - 1)) * 99)))
         : 0;
 
       saves.push({

@@ -10,29 +10,37 @@ interface ThemeToggleProps {
 }
 
 export function ThemeToggle({ className, variant = 'icon' }: ThemeToggleProps) {
-  const { theme, resolvedTheme, setTheme, toggleTheme } = useTheme()
+  const { theme, resolvedTheme, mounted, setTheme, toggleTheme } = useTheme()
+
+  const activeIcon = !mounted ? (
+    <Sun className="h-4 w-4 text-muted-foreground opacity-60" />
+  ) : theme === 'system' ? (
+    <Monitor className="h-4 w-4 text-foreground" />
+  ) : resolvedTheme === 'dark' ? (
+    <Moon className="h-4 w-4 text-primary" />
+  ) : (
+    <Sun className="h-4 w-4 text-foreground" />
+  )
 
   if (variant === 'dropdown') {
     return (
-      <div className={cn("relative group", className)}>
+      <div className={cn('relative group', className)}>
         <button
-          className="flex items-center justify-center w-9 h-9 rounded-lg bg-secondary dark:bg-[#0f172a]/80 border border-transparent dark:border-white/10 hover:bg-secondary/80 dark:hover:bg-primary/10 dark:hover:border-primary/30 transition-colors shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+          type="button"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-secondary/70 transition-colors hover:bg-secondary"
           aria-label="Toggle theme"
         >
-          {resolvedTheme === 'dark' ? (
-            <Moon className="h-4 w-4 text-primary" />
-          ) : (
-            <Sun className="h-4 w-4 text-secondary-foreground" />
-          )}
+          {activeIcon}
         </button>
-        
-        <div className="absolute top-full right-0 mt-2 w-40 bg-popover dark:bg-[#0f172a] border border-border dark:border-white/10 rounded-lg shadow-lg dark:shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200 z-50">
+
+        <div className="invisible absolute right-0 top-full z-50 mt-2 w-40 rounded-lg border border-border bg-popover opacity-0 shadow-lg transition-all duration-200 group-hover:visible group-hover:opacity-100">
           <div className="p-1">
             <button
+              type="button"
               onClick={() => setTheme('light')}
               className={cn(
-                "w-full flex items-center space-x-2 px-3 py-2 rounded-md text-sm transition-colors",
-                theme === 'light' ? "bg-accent text-accent-foreground" : "hover:bg-accent/50 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-white"
+                'flex w-full items-center space-x-2 rounded-md px-3 py-2 text-sm transition-colors',
+                theme === 'light' ? 'bg-primary text-primary-foreground' : 'text-foreground hover:bg-secondary'
               )}
             >
               <Sun className="h-4 w-4" />
@@ -40,10 +48,11 @@ export function ThemeToggle({ className, variant = 'icon' }: ThemeToggleProps) {
               {theme === 'light' && <span className="ml-auto">✓</span>}
             </button>
             <button
+              type="button"
               onClick={() => setTheme('dark')}
               className={cn(
-                "w-full flex items-center space-x-2 px-3 py-2 rounded-md text-sm transition-colors",
-                theme === 'dark' ? "bg-primary/15 text-primary dark:bg-primary/20 dark:text-primary" : "hover:bg-accent/50 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-white"
+                'flex w-full items-center space-x-2 rounded-md px-3 py-2 text-sm transition-colors',
+                theme === 'dark' ? 'bg-primary text-primary-foreground' : 'text-foreground hover:bg-secondary'
               )}
             >
               <Moon className="h-4 w-4" />
@@ -51,10 +60,11 @@ export function ThemeToggle({ className, variant = 'icon' }: ThemeToggleProps) {
               {theme === 'dark' && <span className="ml-auto">✓</span>}
             </button>
             <button
+              type="button"
               onClick={() => setTheme('system')}
               className={cn(
-                "w-full flex items-center space-x-2 px-3 py-2 rounded-md text-sm transition-colors",
-                theme === 'system' ? "bg-accent text-accent-foreground dark:bg-primary/20 dark:text-primary" : "hover:bg-accent/50 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-white"
+                'flex w-full items-center space-x-2 rounded-md px-3 py-2 text-sm transition-colors',
+                theme === 'system' ? 'bg-primary text-primary-foreground' : 'text-foreground hover:bg-secondary'
               )}
             >
               <Monitor className="h-4 w-4" />
@@ -69,19 +79,16 @@ export function ThemeToggle({ className, variant = 'icon' }: ThemeToggleProps) {
 
   return (
     <button
+      type="button"
       onClick={toggleTheme}
       className={cn(
-        "flex items-center justify-center w-9 h-9 rounded-lg bg-secondary dark:bg-[#0f172a]/80 border border-transparent dark:border-white/10 hover:bg-secondary/80 dark:hover:bg-primary/10 dark:hover:border-primary/30 transition-all duration-200 hover:scale-105 shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]",
+        'flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-secondary/70 transition-colors hover:bg-secondary',
         className
       )}
       aria-label="Toggle theme"
-      title={`Theme: ${theme} (click to toggle)`}
+      title={mounted ? `Theme: ${theme} (click to cycle)` : 'Toggle theme'}
     >
-      {resolvedTheme === 'dark' ? (
-        <Moon className="h-4 w-4 text-primary transition-transform duration-200" />
-      ) : (
-        <Sun className="h-4 w-4 text-secondary-foreground transition-transform duration-200" />
-      )}
+      {activeIcon}
     </button>
   )
 }

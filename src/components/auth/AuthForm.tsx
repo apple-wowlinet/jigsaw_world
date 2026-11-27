@@ -31,9 +31,10 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [username, setUsername] = useState('')
+  const [resetMode, setResetMode] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(() => searchParams.get('error'))
-  const [loadingAction, setLoadingAction] = useState<'email' | 'google' | null>(null)
+  const [loadingAction, setLoadingAction] = useState<'email' | 'google' | 'reset' | null>(null)
 
   const isRegister = mode === 'register'
   const nextPath = useMemo(() => {
@@ -131,6 +132,30 @@ export function AuthForm({ mode }: AuthFormProps) {
     }
   }
 
+  const handlePasswordReset = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    resetFeedback()
+
+    const normalizedEmail = email.trim().toLowerCase()
+    if (!normalizedEmail) {
+      setError('Please enter your email address.')
+      return
+    }
+
+    setLoadingAction('reset')
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+        redirectTo: `${window.location.origin}/auth/callback?next=/login`,
+      })
+      if (resetError) throw resetError
+      setMessage('Password reset instructions have been sent to your email.')
+    } catch (authError) {
+      setError(authError instanceof Error ? authError.message : 'Could not send reset email.')
+    } finally {
+      setLoadingAction(null)
+    }
+  }
+
   const inputClass =
     'h-12 rounded-lg border-input bg-panel pl-11 text-sm text-foreground transition-all duration-200 hover:border-primary/40 focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 focus-visible:ring-offset-0'
 
@@ -198,7 +223,7 @@ export function AuthForm({ mode }: AuthFormProps) {
               </div>
             </div>
 
-            <form onSubmit={handleEmailAuth} className="space-y-4">
+            <form onSubmit={resetMode ? handlePasswordReset : handleEmailAuth} className="space-y-4">
               {isRegister && (
                 <label className="block space-y-1.5">
                   <span className="text-[13px] font-semibold text-foreground">Display name</span>
@@ -234,23 +259,39 @@ export function AuthForm({ mode }: AuthFormProps) {
                 </div>
               </label>
 
-              <label className="block space-y-1.5">
-                <span className="text-[13px] font-semibold text-foreground">Password</span>
-                <div className="relative">
-                  <LockKeyhole className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    type="password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder="At least 6 characters"
-                    className={inputClass}
-                    autoComplete={isRegister ? 'new-password' : 'current-password'}
-                    disabled={loadingAction !== null}
-                    required
-                    minLength={isRegister ? 6 : undefined}
-                  />
-                </div>
-              </label>
+              {!resetMode && (
+                <label className="block space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-semibold text-foreground">Password</span>
+                    {!isRegister && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetFeedback()
+                          setResetMode(true)
+                        }}
+                        className="text-xs font-semibold text-accent hover:underline"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <LockKeyhole className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      type="password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="At least 6 characters"
+                      className={inputClass}
+                      autoComplete={isRegister ? 'new-password' : 'current-password'}
+                      disabled={loadingAction !== null}
+                      required
+                      minLength={isRegister ? 6 : undefined}
+                    />
+                  </div>
+                </label>
+              )}
 
               {error && (
                 <div className="flex gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
@@ -266,9 +307,22 @@ export function AuthForm({ mode }: AuthFormProps) {
               )}
 
               <button type="submit" className="btn btn-primary btn-lg btn-shine w-full" disabled={loadingAction !== null}>
-                {loadingAction === 'email' && <Loader2 className="h-4 w-4 animate-spin" />}
-                {isRegister ? 'Create account' : 'Log in'}
+                {(loadingAction === 'email' || loadingAction === 'reset') && <Loader2 className="h-4 w-4 animate-spin" />}
+                {resetMode ? 'Send reset link' : isRegister ? 'Create account' : 'Log in'}
               </button>
+
+              {resetMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetFeedback()
+                    setResetMode(false)
+                  }}
+                  className="w-full text-center text-xs font-semibold text-muted-foreground hover:text-foreground"
+                >
+                  Back to log in
+                </button>
+              )}
             </form>
 
             <p className="mt-6 text-center text-sm text-muted-foreground">

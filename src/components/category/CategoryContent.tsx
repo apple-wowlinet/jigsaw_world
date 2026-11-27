@@ -3,6 +3,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
 } from 'react'
@@ -90,6 +91,24 @@ function getPaginationItems(totalPages: number, currentPage: number) {
 }
 
 
+const VALID_DIFFICULTIES: Array<'All' | DisplayDifficulty> = ['All', 'Easy', 'Medium', 'Hard', 'Expert']
+const VALID_PIECES: PieceFilter[] = ['any', 'small', 'medium', 'large']
+const VALID_SORTS: SortOrder[] = ['popular', 'rating', 'newest', 'pieces']
+
+function parseDifficultyParam(value: string | null): 'All' | DisplayDifficulty {
+  return value && VALID_DIFFICULTIES.includes(value as 'All' | DisplayDifficulty)
+    ? (value as 'All' | DisplayDifficulty)
+    : 'All'
+}
+
+function parsePieceParam(value: string | null): PieceFilter {
+  return value && VALID_PIECES.includes(value as PieceFilter) ? (value as PieceFilter) : 'any'
+}
+
+function parseSortParam(value: string | null): SortOrder {
+  return value && VALID_SORTS.includes(value as SortOrder) ? (value as SortOrder) : 'popular'
+}
+
 export function CategoryContent({ slug, initialCategories, initialPage, initialPageNumber }: {
   slug: string
   initialCategories: PublicCategory[]
@@ -106,10 +125,35 @@ export function CategoryContent({ slug, initialCategories, initialPage, initialP
   const [filteredCategoryTotal, setCategoryTotal] = useState(initialPage.categoryTotal)
   const [filteredCount, setFilteredTotal] = useState(initialPage.filteredTotal)
   const [puzzlesLoading, setPuzzlesLoading] = useState(false)
-  const [difficulty, setDifficulty] = useState<'All' | DisplayDifficulty>('All')
-  const [pieceFilter, setPieceFilter] = useState<PieceFilter>('any')
-  const [sortOrder, setSortOrder] = useState<SortOrder>('popular')
+  const [difficulty, setDifficulty] = useState<'All' | DisplayDifficulty>(() =>
+    parseDifficultyParam(searchParams.get('difficulty'))
+  )
+  const [pieceFilter, setPieceFilter] = useState<PieceFilter>(() =>
+    parsePieceParam(searchParams.get('pieces'))
+  )
+  const [sortOrder, setSortOrder] = useState<SortOrder>(() =>
+    parseSortParam(searchParams.get('sort'))
+  )
   const [moreCategoriesOpen, setMoreCategoriesOpen] = useState(false)
+  const moreMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!moreCategoriesOpen) return
+    const handlePointer = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreCategoriesOpen(false)
+      }
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreCategoriesOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointer)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handlePointer)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [moreCategoriesOpen])
 
   const taxonomy = useMemo(
     () => buildCategoryTaxonomy(categories),
@@ -177,21 +221,41 @@ export function CategoryContent({ slug, initialCategories, initialPage, initialP
     }
   }, [currentPage, difficulty, pieceFilter, slug, sortOrder, initialPage, initialPageNumber])
 
-  const goToPage = (page: number) => {
-    const nextPage = Math.min(Math.max(page, 1), totalPages)
+  const updateFilterUrl = (next: {
+    difficulty?: 'All' | DisplayDifficulty
+    pieces?: PieceFilter
+    sort?: SortOrder
+    page?: number
+  }) => {
     const nextParams = new URLSearchParams(searchParams.toString())
-    if (nextPage === 1) nextParams.delete('page')
+    const nextDiff = next.difficulty ?? difficulty
+    const nextPieces = next.pieces ?? pieceFilter
+    const nextSort = next.sort ?? sortOrder
+    const nextPage = next.page ?? 1
+
+    if (nextDiff === 'All') nextParams.delete('difficulty')
+    else nextParams.set('difficulty', nextDiff)
+
+    if (nextPieces === 'any') nextParams.delete('pieces')
+    else nextParams.set('pieces', nextPieces)
+
+    if (nextSort === 'popular') nextParams.delete('sort')
+    else nextParams.set('sort', nextSort)
+
+    if (nextPage <= 1) nextParams.delete('page')
     else nextParams.set('page', nextPage.toString())
+
     const query = nextParams.toString()
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
+  }
+
+  const goToPage = (page: number) => {
+    const nextPage = Math.min(Math.max(page, 1), totalPages)
+    updateFilterUrl({ page: nextPage })
     document.getElementById('puzzle-grid')?.scrollIntoView({
       behavior: 'smooth',
       block: 'start',
     })
-  }
-
-  const resetPagination = () => {
-    if (currentPage !== 1) goToPage(1)
   }
 
   if (!category) {
@@ -298,7 +362,7 @@ export function CategoryContent({ slug, initialCategories, initialPage, initialP
               ))}
             </div>
             {overflowChildren.length > 0 && (
-              <div className="relative shrink-0">
+              <div ref={moreMenuRef} className="relative shrink-0">
                 <button
                   type="button"
                   aria-expanded={moreCategoriesOpen}
@@ -341,8 +405,9 @@ export function CategoryContent({ slug, initialCategories, initialPage, initialP
               label="Difficulty"
               value={difficulty}
               onChange={(value) => {
-                setDifficulty(value as typeof difficulty)
-                resetPagination()
+                const nextDifficulty = value as typeof difficulty
+                setDifficulty(nextDifficulty)
+                updateFilterUrl({ difficulty: nextDifficulty, page: 1 })
               }}
               options={[
                 ['All', 'All'],
@@ -356,8 +421,9 @@ export function CategoryContent({ slug, initialCategories, initialPage, initialP
               label="Sort"
               value={sortOrder}
               onChange={(value) => {
-                setSortOrder(value as SortOrder)
-                resetPagination()
+                const nextSort = value as SortOrder
+                setSortOrder(nextSort)
+                updateFilterUrl({ sort: nextSort, page: 1 })
               }}
               options={[
                 ['popular', 'Popular'],
@@ -370,8 +436,9 @@ export function CategoryContent({ slug, initialCategories, initialPage, initialP
               label="Pieces"
               value={pieceFilter}
               onChange={(value) => {
-                setPieceFilter(value as PieceFilter)
-                resetPagination()
+                const nextPieces = value as PieceFilter
+                setPieceFilter(nextPieces)
+                updateFilterUrl({ pieces: nextPieces, page: 1 })
               }}
               options={[
                 ['any', 'Any'],

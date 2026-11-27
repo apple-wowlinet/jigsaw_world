@@ -81,6 +81,7 @@ export class PuzzleGame {
   private callbacks: GameCallbacks = {};
   private subject!: SubjectData;
   private destroyed = false;
+  private dirty = true;
   private contextLostHandler: ((e: Event) => void) | null = null;
   private contextRestoredHandler: (() => void) | null = null;
 
@@ -155,21 +156,27 @@ export class PuzzleGame {
     this.buildPreview(opts.showPreview);
     this.buildSprites();
 
-    this.indicator = new SnapIndicator(this.fxLayer, this.tweens);
+    this.indicator = new SnapIndicator(this.fxLayer, this.tweens, {
+      isPaused: () => this.paused,
+      onSpawn: () => this.markDirty(),
+    });
 
     // 核心事件
     this.core.events = {
       onProgress: (pct) => this.callbacks.onProgress?.(pct),
       onComplete: () => {
         sfx.complete();
+        this.markDirty();
         this.callbacks.onComplete?.();
         this.callbacks.onDirty?.();
       },
       onSnap: (e: SnapEvent) => {
         sfx.snap();
+        this.markDirty();
         this.indicator?.show(e, this.viewport.scale);
       },
       onMove: () => {
+        this.markDirty();
         this.callbacks.onMove?.(this.core.moves);
         this.callbacks.onDirty?.();
       },
@@ -179,10 +186,12 @@ export class PuzzleGame {
     this.input = new InputController(app.canvas, this);
     this.input.attach();
 
-    // 渲染循环
+    // 渲染循环（脏标记驱动，静止时不空转）
     app.ticker.add(() => {
+      if (!this.dirty && !this.tweens.active) return;
       this.tweens.update(app.ticker.deltaMS);
       this.syncSprites();
+      this.dirty = this.tweens.active;
     });
 
     // WebGL 上下文丢失恢复
@@ -258,14 +267,21 @@ export class PuzzleGame {
       const tex = Texture.from(page.canvas);
       tex.source.update();
     }
+    this.markDirty();
   }
 
   /* ---------------- 每帧同步 ---------------- */
+
+  markDirty() {
+    this.dirty = true;
+  }
 
   private syncSprites() {
     const dragGroup = this.core.drag?.group ?? null;
     for (const [piece, view] of this.views) {
       const s = view.sprite;
+      s.visible = this.core.isPieceVisible(piece);
+      if (!s.visible) continue;
       s.position.set(piece.x + view.dx, piece.y + view.dy);
       s.rotation = ((piece.angle + view.dr) * Math.PI) / 180;
       if (s.zIndex !== piece.z) s.zIndex = piece.z;
@@ -294,6 +310,7 @@ export class PuzzleGame {
       view.dy = pos.y - piece.y;
       this.tweens.to(view as unknown as Record<string, number>, { dx: 0, dy: 0 }, SETTLE_MS, easeOutQuad);
     }
+    this.markDirty();
   }
 
   /** 旋转组（含补间）。pivot 默认为持有/命中块 */
@@ -319,6 +336,7 @@ export class PuzzleGame {
         easeOutQuad
       );
     }
+    this.markDirty();
   }
 
   scatter(partial: boolean) {
@@ -341,12 +359,31 @@ export class PuzzleGame {
         easeOutQuad
       );
     }
+    this.markDirty();
     this.callbacks.onProgress?.(this.core.percent());
     this.callbacks.onDirty?.();
   }
 
   setPreview(show: boolean) {
     this.previewLayer.visible = show;
+    this.markDirty();
+  }
+
+  setEdgesOnly(enabled: boolean) {
+    this.core.edgesOnly = enabled;
+    this.markDirty();
+  }
+
+  zoomBy(factor: number) {
+    if (!this.app) return;
+    this.viewport.zoomAt(this.app.screen.width / 2, this.app.screen.height / 2, factor);
+    this.markDirty();
+  }
+
+  fitWorld() {
+    if (!this.viewport) return;
+    this.viewport.fitWorld();
+    this.markDirty();
   }
 
   setPaused(paused: boolean) {
@@ -465,6 +502,7 @@ export class PuzzleGame {
       this.core.W,
       this.core.H
     );
+    this.markDirty();
   }
 
   destroy() {
@@ -479,6 +517,14 @@ export class PuzzleGame {
         this.app.canvas.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
       this.app.destroy(true, { children: true, texture: true });
       this.app = null;
+    }
+    if (this.atlas) {
+      for (const page of this.atlas.pages) {
+        page.canvas.width = 0;
+        page.canvas.height = 0;
+        page.alpha = new Uint8Array(0);
+      }
+      this.atlas = null;
     }
     this.views.clear();
   }

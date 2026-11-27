@@ -2,13 +2,29 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Search, Menu, X, Puzzle, Sparkles, Trophy, LayoutGrid, Compass, LogOut, UserCircle, type LucideIcon } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import {
+  Search,
+  Menu,
+  X,
+  Puzzle,
+  Sparkles,
+  Trophy,
+  LayoutGrid,
+  Compass,
+  ImagePlus,
+  LogOut,
+  UserCircle,
+  type LucideIcon,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAuth } from '@/components/auth/AuthProvider'
+import { ThemeToggle } from '@/components/theme/ThemeToggle'
 import { cn } from '@/lib/utils'
 
 export function Header() {
+  const router = useRouter()
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [isSearchFocused, setIsSearchFocused] = useState(false)
@@ -24,7 +40,8 @@ export function Header() {
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
     if (searchQuery.trim()) {
-      window.location.href = `/search?q=${encodeURIComponent(searchQuery.trim())}`
+      setIsMenuOpen(false)
+      router.push(`/search?q=${encodeURIComponent(searchQuery.trim())}`)
     }
   }
 
@@ -33,6 +50,7 @@ export function Header() {
     { href: '/explore/weekly', label: 'Explore', icon: Compass },
     { href: '/categories', label: 'Categories', icon: LayoutGrid },
     { href: '/leaderboard', label: 'Leaderboard', icon: Trophy },
+    { href: '/create', label: 'Create', icon: ImagePlus },
   ]
 
   const handleSignOut = async () => {
@@ -58,19 +76,19 @@ export function Header() {
               <Link
                 key={link.href}
                 href={link.href}
-                className="flex items-center px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-secondary dark:hover:bg-secondary/50"
+                className="flex items-center px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-secondary dark:hover:bg-secondary/50"
               >
-                {link.icon ? <link.icon className="w-4 h-4 mr-2" /> : null}
+                {link.icon ? <link.icon className="w-4 h-4 mr-1.5" /> : null}
                 {link.label}
               </Link>
             ))}
           </nav>
 
           {/* Search Bar */}
-          <form onSubmit={handleSearch} className="hidden lg:flex items-center">
+          <form onSubmit={handleSearch} className="hidden xl:flex items-center">
             <div className={cn(
-              "relative transition-all duration-300",
-              isSearchFocused ? "w-72" : "w-56"
+              'relative transition-all duration-300',
+              isSearchFocused ? 'w-64' : 'w-48'
             )}>
               <Input
                 type="text"
@@ -94,14 +112,19 @@ export function Header() {
 
           {/* Right Side Actions */}
           <div className="hidden md:flex items-center space-x-2">
+            <ThemeToggle />
             {loading ? (
               <div className="h-9 w-28 rounded-lg bg-secondary animate-pulse" />
             ) : user ? (
               <div className="flex items-center gap-2">
-                <div className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-sm font-medium text-secondary-foreground">
+                <Link
+                  href="/profile"
+                  className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-sm font-medium text-secondary-foreground transition-colors hover:bg-secondary/80"
+                  title="My favorites & progress"
+                >
                   <UserCircle className="h-4 w-4 text-primary" />
                   <span className="max-w-28 truncate">{displayName}</span>
-                </div>
+                </Link>
                 <Button variant="ghost" size="sm" onClick={handleSignOut}>
                   <LogOut className="mr-2 h-4 w-4" />
                   Log out
@@ -123,13 +146,18 @@ export function Header() {
             )}
           </div>
 
-          {/* Mobile Menu Button */}
-          <button
-            onClick={() => setIsMenuOpen(!isMenuOpen)}
-            className="md:hidden p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary dark:hover:bg-secondary/50 transition-colors"
-          >
-            {isMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-          </button>
+          {/* Mobile Right Controls */}
+          <div className="flex items-center gap-2 md:hidden">
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
+              className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary dark:hover:bg-secondary/50 transition-colors"
+            >
+              {isMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+            </button>
+          </div>
         </div>
 
         {/* Mobile Menu */}
@@ -190,16 +218,28 @@ export function Header() {
                 <Trophy className="w-4 h-4 mr-2 text-yellow-500" />
                 Leaderboard
               </Link>
+              <Link
+                href="/create"
+                className="flex items-center px-3 py-2 rounded-lg text-base font-medium text-foreground hover:bg-secondary dark:hover:bg-secondary/50 transition-colors"
+                onClick={() => setIsMenuOpen(false)}
+              >
+                <ImagePlus className="w-4 h-4 mr-2 text-accent" />
+                Create Puzzle
+              </Link>
 
               <div className="border-t border-border dark:border-white/10 pt-3 mt-3">
                 {loading ? (
                   <div className="h-10 rounded-lg bg-secondary animate-pulse" />
                 ) : user ? (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-sm font-medium text-secondary-foreground">
+                    <Link
+                      href="/profile"
+                      onClick={() => setIsMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-sm font-medium text-secondary-foreground"
+                    >
                       <UserCircle className="h-4 w-4 text-primary" />
                       <span className="truncate">{displayName}</span>
-                    </div>
+                    </Link>
                     <Button variant="outline" className="w-full dark:bg-transparent" onClick={handleSignOut}>
                       <LogOut className="mr-2 h-4 w-4" />
                       Log out

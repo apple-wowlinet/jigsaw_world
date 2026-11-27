@@ -1,11 +1,11 @@
 import type { Metadata, Viewport } from 'next'
 import { Cormorant_Garamond, Inter } from 'next/font/google'
-import Script from 'next/script'
 import './globals.css'
 import { Header } from '@/components/navigation/Header'
 import { ConditionalFooter } from '@/components/navigation/ConditionalFooter'
 import { ThemeProvider } from '@/components/theme/ThemeProvider'
 import { AuthProvider } from '@/components/auth/AuthProvider'
+import { ClarityScript } from '@/components/analytics/ClarityScript'
 import {
   DEFAULT_SOCIAL_IMAGE,
   HOME_DESCRIPTION,
@@ -22,7 +22,7 @@ const cormorant = Cormorant_Garamond({
   variable: '--font-cormorant',
 })
 
-const CLARITY_PROJECT_ID = 'z05m2m6d1n'
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('theme');var d=t==='dark'||((!t||t==='system')&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`
 
 export const metadata: Metadata = {
   metadataBase: new URL(getSiteUrl()),
@@ -90,6 +90,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning className={`${inter.variable} ${cormorant.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="font-sans">
         <ThemeProvider>
           <AuthProvider>
@@ -102,15 +105,7 @@ export default function RootLayout({
             </div>
           </AuthProvider>
         </ThemeProvider>
-        <Script id="microsoft-clarity" strategy="afterInteractive">
-          {`
-            (function(c,l,a,r,i,t,y){
-              c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-              t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
-              y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
-            })(window,document,"clarity","script","${CLARITY_PROJECT_ID}");
-          `}
-        </Script>
+        <ClarityScript />
       </body>
     </html>
   )

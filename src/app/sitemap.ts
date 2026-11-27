@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next'
-import { fetchCategories, fetchPuzzles, fetchThemes } from '@/lib/data/public'
+import { fetchAllSitemapPuzzles, fetchCategories, fetchThemes } from '@/lib/data/public'
 import { mergeCategoryCatalogue } from '@/lib/data/category-catalogue'
 import { mergeThemeCatalogue } from '@/lib/data/theme-catalogue'
 import { absoluteUrl } from '@/lib/seo'
@@ -23,7 +23,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [remoteCategories, remoteThemes, puzzles] = await Promise.all([
     fetchCategories(),
     fetchThemes(),
-    fetchPuzzles({ orderBy: 'recent' }),
+    fetchAllSitemapPuzzles(),
   ])
 
   const staticPaths = [

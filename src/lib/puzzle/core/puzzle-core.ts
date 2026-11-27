@@ -28,9 +28,12 @@ export class PuzzleCore {
   moves = 0;
   complete = false;
   rotationEnabled = false;
+  edgesOnly = false;
   snapDistance = SNAP_MIN;
   events: PuzzleEvents = {};
   alphaAt: AlphaAtFn | null = null;
+  private zOrderDirty = true;
+  private zSorted: Piece[] = [];
 
   drag: {
     piece: Piece;
@@ -82,6 +85,17 @@ export class PuzzleCore {
     this.moves = 0;
     this.zCounter = 0;
     this.scatter(false);
+    this.invalidateZOrder();
+  }
+
+  invalidateZOrder() {
+    this.zOrderDirty = true;
+  }
+
+  isPieceVisible(p: Piece): boolean {
+    if (!this.edgesOnly) return true;
+    if (p.group) return p.group.pieces.some((m) => m.isEdge);
+    return p.isEdge;
   }
 
   /**
@@ -116,14 +130,19 @@ export class PuzzleCore {
       subjectW: this.subject!.width,
       subjectH: this.subject!.height,
     });
+    this.invalidateZOrder();
   }
 
   /* ---------------- 拾取与拖拽 ---------------- */
 
   pick(worldX: number, worldY: number): Piece | null {
     if (!this.alphaAt) return null;
-    const sorted = this.pieces.slice().sort((a, b) => b.z - a.z);
-    for (const p of sorted) {
+    if (this.zOrderDirty) {
+      this.zSorted = this.pieces.slice().sort((a, b) => b.z - a.z);
+      this.zOrderDirty = false;
+    }
+    for (const p of this.zSorted) {
+      if (!this.isPieceVisible(p)) continue;
       const b = pieceBounds(p);
       if (
         worldX < b.x ||
@@ -195,6 +214,7 @@ export class PuzzleCore {
   raiseGroup(group: Group) {
     let z = ++this.zCounter * 10;
     for (const p of group.pieces) p.z = z++;
+    this.invalidateZOrder();
   }
 
   translateGroup(group: Group, dx: number, dy: number, clamp = true) {
@@ -308,18 +328,16 @@ export class PuzzleCore {
 
   percent() {
     if (this.complete) return 100;
-    let max = 0;
-    const groups = new Map<Group, number>();
+    if (this.pieces.length <= 1) return 0;
+    const groups = new Set<Group>();
+    let standalone = 0;
     for (const p of this.pieces) {
-      const g = p.group;
-      if (!g) continue;
-      const n = (groups.get(g) || 0) + 1;
-      groups.set(g, n);
-      if (n > max) max = n;
+      if (p.group) groups.add(p.group);
+      else standalone++;
     }
-    return this.pieces.length > 1
-      ? Math.round(((max - 1) / (this.pieces.length - 1)) * 99)
-      : 0;
+    const groupCount = groups.size + standalone;
+    const merged = this.pieces.length - groupCount;
+    return Math.min(99, Math.max(0, Math.round((merged / (this.pieces.length - 1)) * 99)));
   }
 
   uniqueGroups(): Group[] {

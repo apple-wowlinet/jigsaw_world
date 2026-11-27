@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Puzzle } from 'lucide-react'
 import { SafeImage } from '@/components/ui/SafeImage'
-import { fetchPuzzleBySlug } from '@/lib/data/public'
+import { fetchPuzzlesBySlugs } from '@/lib/data/public'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/auth/AuthProvider'
 import { getImage } from '@/lib/puzzle/storage/image-store'
@@ -32,13 +32,35 @@ export function ContinuePuzzleCard() {
     const resolveLatestSave = async () => {
       if (authLoading) return
 
+      const saves = listPuzzleSaves()
+      if (saves.length === 0) {
+        if (!cancelled) setPuzzle(null)
+        return
+      }
+
+      const slugBySaveId = new Map<string, { slug: string; dailyChallengeId: string | null }>()
+      for (const save of saves) {
+        if (save.puzzleId.startsWith('idb:')) continue
+        const dailyMatch = save.puzzleId.match(/^daily:([^:]+):(.+)$/)
+        slugBySaveId.set(save.puzzleId, {
+          slug: dailyMatch?.[2] ?? save.puzzleId,
+          dailyChallengeId: dailyMatch?.[1] ?? null,
+        })
+      }
+
+      const publicPuzzles = slugBySaveId.size > 0
+        ? await fetchPuzzlesBySlugs([...new Set([...slugBySaveId.values()].map((item) => item.slug))])
+        : []
+      const puzzleBySlug = new Map(publicPuzzles.map((item) => [item.slug, item]))
+
       const completedPuzzleIds = new Set<string>()
-      if (user) {
+      if (user && publicPuzzles.length > 0) {
         const { data, error } = await supabase
           .from('game_sessions')
           .select('puzzle_id')
           .eq('user_id', user.id)
           .eq('status', 'completed')
+          .in('puzzle_id', publicPuzzles.map((item) => item.uuid))
 
         if (error) {
           console.error('Failed to load completed puzzles:', error.message)
@@ -47,7 +69,7 @@ export function ContinuePuzzleCard() {
         }
       }
 
-      for (const save of listPuzzleSaves()) {
+      for (const save of saves) {
         if (save.puzzleId.startsWith('idb:')) {
           const imageKey = save.puzzleId.slice(4)
           const storedImage = await getImage(imageKey)
@@ -57,7 +79,7 @@ export function ContinuePuzzleCard() {
           if (!cancelled) {
             setPuzzle({
               ...save,
-              title: storedImage.name || 'My Puzzle',
+              title: storedImage.name ? storedImage.name.replace(/\.[^/.]+$/, '') : 'My Puzzle',
               imageUrl: objectUrl,
               href: `/play/custom?img=${encodeURIComponent(imageKey)}&pieces=${save.nop}`,
               isCustom: true,
@@ -66,10 +88,9 @@ export function ContinuePuzzleCard() {
           return
         }
 
-        const dailyMatch = save.puzzleId.match(/^daily:([^:]+):(.+)$/)
-        const publicSlug = dailyMatch?.[2] ?? save.puzzleId
-        const publicPuzzle = await fetchPuzzleBySlug(publicSlug)
-        if (!publicPuzzle) continue
+        const meta = slugBySaveId.get(save.puzzleId)
+        const publicPuzzle = meta ? puzzleBySlug.get(meta.slug) : undefined
+        if (!meta || !publicPuzzle) continue
         if (completedPuzzleIds.has(publicPuzzle.uuid)) {
           clearPuzzleSaves(save.puzzleId)
           continue
@@ -80,9 +101,9 @@ export function ContinuePuzzleCard() {
             ...save,
             title: publicPuzzle.title,
             imageUrl: publicPuzzle.image_url,
-            href: dailyMatch
-              ? `/play/${encodeURIComponent(publicSlug)}?pieces=${save.nop}&daily=${encodeURIComponent(dailyMatch[1])}`
-              : `/play/${encodeURIComponent(publicSlug)}?pieces=${save.nop}`,
+            href: meta.dailyChallengeId
+              ? `/play/${encodeURIComponent(meta.slug)}?pieces=${save.nop}&daily=${encodeURIComponent(meta.dailyChallengeId)}`
+              : `/play/${encodeURIComponent(meta.slug)}?pieces=${save.nop}`,
             isCustom: false,
           })
         }

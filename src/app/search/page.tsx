@@ -1,29 +1,72 @@
 'use client'
 
-import { Suspense } from 'react'
-import { useSearchParams } from 'next/navigation'
-import { useState, useEffect } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { Search, Frown, Sparkles, Clock, Filter, X, TrendingUp } from 'lucide-react'
+import { Search, Frown, Sparkles, Clock, Filter, X, TrendingUp, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SafeImage } from '@/components/ui/SafeImage'
-import { fetchPuzzles, type PublicPuzzle } from '@/lib/data/public'
+import { fetchPuzzles, type DisplayDifficulty, type PublicPuzzle } from '@/lib/data/public'
 import { cn } from '@/lib/utils'
 
 const popularSearches = ['mountain', 'ocean', 'forest', 'city', 'sunset', 'animals', 'flowers', 'space']
-const recentSearches = ['beach sunset', 'winter mountain', 'city night']
+const RECENT_SEARCHES_KEY = 'jw:recent-searches'
+const MAX_RECENT_SEARCHES = 8
+
+type PieceFilter = 'any' | 'small' | 'medium' | 'large'
+type SortOrder = 'plays' | 'rating' | 'newest'
+
+function loadRecentSearches(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCHES_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, MAX_RECENT_SEARCHES)
+  } catch {
+    return []
+  }
+}
+
+function saveRecentSearch(term: string): string[] {
+  const normalized = term.trim()
+  if (!normalized) return loadRecentSearches()
+  const next = [
+    normalized,
+    ...loadRecentSearches().filter((item) => item.toLowerCase() !== normalized.toLowerCase()),
+  ].slice(0, MAX_RECENT_SEARCHES)
+  try {
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next))
+  } catch {
+    /* ignore */
+  }
+  return next
+}
 
 function SearchContent() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const query = searchParams.get('q') || ''
   const [searchResults, setSearchResults] = useState<PublicPuzzle[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(query.trim()))
   const [searchInput, setSearchInput] = useState(query)
+  const [recentSearches, setRecentSearches] = useState<string[]>([])
   const [showFilters, setShowFilters] = useState(false)
+  const [difficultyFilter, setDifficultyFilter] = useState<'All' | DisplayDifficulty>('All')
+  const [pieceFilter, setPieceFilter] = useState<PieceFilter>('any')
+  const [sortOrder, setSortOrder] = useState<SortOrder>('plays')
 
-  // URL 中的 q 变化时（如同页 <Link> 跳转），同步搜索框内容
+  // Load recent searches from localStorage after mount to avoid hydration mismatch.
+  useEffect(() => {
+    setRecentSearches(loadRecentSearches())
+  }, [])
+
+  // Sync input and record non-empty queries into recent searches.
   useEffect(() => {
     setSearchInput(query)
+    if (query.trim()) {
+      setRecentSearches(saveRecentSearch(query))
+    }
   }, [query])
 
   useEffect(() => {
@@ -48,23 +91,62 @@ function SearchContent() {
     }
   }, [query])
 
-  useEffect(() => {
-    if (!query.trim()) {
-      setLoading(false)
-      setSearchResults([])
+  const filteredResults = useMemo(() => {
+    let items = searchResults
+    if (difficultyFilter !== 'All') {
+      items = items.filter((puzzle) => puzzle.difficulty === difficultyFilter)
     }
-  }, [query])
+    if (pieceFilter === 'small') {
+      items = items.filter((puzzle) => puzzle.piece_count <= 100)
+    } else if (pieceFilter === 'medium') {
+      items = items.filter((puzzle) => puzzle.piece_count > 100 && puzzle.piece_count <= 200)
+    } else if (pieceFilter === 'large') {
+      items = items.filter((puzzle) => puzzle.piece_count > 200)
+    }
+
+    const sorted = [...items]
+    if (sortOrder === 'rating') {
+      sorted.sort((a, b) => b.rating - a.rating || b.plays_count - a.plays_count)
+    } else if (sortOrder === 'newest') {
+      sorted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    } else {
+      sorted.sort((a, b) => b.plays_count - a.plays_count || b.rating - a.rating)
+    }
+    return sorted
+  }, [searchResults, difficultyFilter, pieceFilter, sortOrder])
+
+  const activeFilterCount =
+    (difficultyFilter !== 'All' ? 1 : 0) +
+    (pieceFilter !== 'any' ? 1 : 0) +
+    (sortOrder !== 'plays' ? 1 : 0)
+
+  const resetFilters = () => {
+    setDifficultyFilter('All')
+    setPieceFilter('any')
+    setSortOrder('plays')
+  }
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
-    if (searchInput.trim()) {
-      window.location.href = `/search?q=${encodeURIComponent(searchInput.trim())}`
+    const trimmed = searchInput.trim()
+    if (trimmed) {
+      setRecentSearches(saveRecentSearch(trimmed))
+      router.push(`/search?q=${encodeURIComponent(trimmed)}`)
     }
   }
 
   const clearSearch = () => {
     setSearchInput('')
-    window.location.href = '/search'
+    router.replace('/search')
+  }
+
+  const clearRecentSearches = () => {
+    try {
+      localStorage.removeItem(RECENT_SEARCHES_KEY)
+    } catch {
+      /* ignore */
+    }
+    setRecentSearches([])
   }
 
   const getDifficultyStyle = (difficulty: string) => {
@@ -109,13 +191,11 @@ function SearchContent() {
               )}
             </h1>
             <p className="mt-3 text-[15px] text-muted-foreground">
-              Find the perfect puzzle from our curated collection of 1000+ puzzles
+              Find the perfect puzzle from our curated collection of puzzles
             </p>
           </div>
 
           <form onSubmit={handleSearch} className="relative z-10 mx-auto mt-9 max-w-2xl">
-            {/* Bar: rounded-lg (12px). The submit button is btn-lg (8px radius) inset by p-1
-                (4px), so 4 + 8 = 12 — the button arc stays concentric with the bar. */}
             <div className="flex h-[60px] items-center rounded-lg border border-[#e7decb] bg-card shadow-[0_18px_45px_-32px_rgba(80,60,25,0.5)] transition-all duration-300 focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15 dark:border-[#3b3327]">
               <Search className="ml-5 h-5 w-5 shrink-0 text-muted-foreground" />
               <input
@@ -144,12 +224,19 @@ function SearchContent() {
 
           {/* Recent & Popular Searches */}
           {!query && (
-            <div className="mt-12 grid gap-10 animate-fade-in lg:grid-cols-2">
+            <div className={cn('mt-12 grid gap-10 animate-fade-in', recentSearches.length > 0 && 'lg:grid-cols-2')}>
               {recentSearches.length > 0 && (
                 <div>
-                  <div className="mb-5 flex items-center gap-5">
+                  <div className="mb-5 flex items-center gap-4">
                     <h2 className="label-caps shrink-0 text-foreground">Recent Searches</h2>
                     <span className="h-px flex-1 bg-[#ddd2ba] dark:bg-[#3b3327]" />
+                    <button
+                      type="button"
+                      onClick={clearRecentSearches}
+                      className="text-xs font-semibold text-muted-foreground transition-colors hover:text-accent"
+                    >
+                      Clear
+                    </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     {recentSearches.map((term) => (
@@ -199,59 +286,141 @@ function SearchContent() {
           ) : searchResults.length > 0 ? (
             <div className="animate-fade-in">
               {/* Results Header */}
-              <div className="mb-6 flex items-center gap-5">
+              <div className="mb-4 flex flex-wrap items-center gap-4">
                 <h2 className="label-caps shrink-0 text-foreground">Search Results</h2>
-                <span className="h-px flex-1 bg-[#ddd2ba] dark:bg-[#3b3327]" />
-                <p className="shrink-0 text-[13px] font-semibold text-muted-foreground">
-                  {searchResults.length} puzzle{searchResults.length !== 1 ? 's' : ''} found
+                <span className="hidden h-px flex-1 bg-[#ddd2ba] dark:bg-[#3b3327] sm:block" />
+                <p className="ml-auto shrink-0 text-[13px] font-semibold text-muted-foreground">
+                  {filteredResults.length} puzzle{filteredResults.length !== 1 ? 's' : ''} found
                 </p>
                 <Button
-                  variant="outline"
+                  variant={showFilters || activeFilterCount > 0 ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setShowFilters(!showFilters)}
+                  aria-expanded={showFilters}
+                  onClick={() => setShowFilters((v) => !v)}
                 >
                   <Filter className="h-3.5 w-3.5" />
-                  Filters
+                  Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
                 </Button>
               </div>
 
-              {/* Results Grid */}
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-                {searchResults.map((puzzle, index) => (
-                  <Link
-                    key={puzzle.id}
-                    href={`/puzzle/${puzzle.slug}`}
-                    style={{ animationDelay: `${index * 60}ms` }}
-                    className="group block animate-fade-in border border-[#e7decb] bg-card p-2.5 shadow-[0_10px_30px_-22px_rgba(80,60,25,0.4)] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_20px_40px_-24px_rgba(80,60,25,0.5)] dark:border-[#3b3327]"
-                  >
-                    <div className="relative aspect-[1.55/1] overflow-hidden bg-muted">
-                      <SafeImage
-                        src={puzzle.image_url}
-                        alt={puzzle.title}
-                        fill
-                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                        className="object-cover transition duration-700 group-hover:scale-[1.04]"
-                      />
-                      <span
-                        className={cn(
-                          'absolute right-2.5 top-2.5 rounded-full px-2.5 py-0.5 text-xs font-semibold shadow-sm',
-                          getDifficultyStyle(puzzle.difficulty)
-                        )}
-                      >
-                        {puzzle.difficulty}
-                      </span>
+              {/* Collapsible Filter Panel */}
+              {showFilters && (
+                <div className="mb-6 rounded-xl border border-[#e7decb] bg-card p-4 shadow-sm dark:border-[#3b3327]">
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="mr-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Difficulty:</span>
+                      {(['All', 'Easy', 'Medium', 'Hard', 'Expert'] as const).map((level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          onClick={() => setDifficultyFilter(level)}
+                          className={cn(
+                            'rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors',
+                            difficultyFilter === level
+                              ? 'border-primary bg-primary text-primary-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:border-primary/50 hover:text-foreground'
+                          )}
+                        >
+                          {level}
+                        </button>
+                      ))}
                     </div>
-                    <div className="px-1.5 pb-1.5 pt-3">
-                      <h3 className="font-display text-[19px] font-semibold leading-tight text-foreground transition-colors group-hover:text-accent">
-                        {puzzle.title}
-                      </h3>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {puzzle.piece_count} pcs
-                      </p>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+                        <span>Pieces:</span>
+                        <select
+                          value={pieceFilter}
+                          onChange={(e) => setPieceFilter(e.target.value as PieceFilter)}
+                          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs font-semibold text-foreground outline-none focus:border-primary"
+                        >
+                          <option value="any">Any</option>
+                          <option value="small">Up to 100</option>
+                          <option value="medium">101–200</option>
+                          <option value="large">201+</option>
+                        </select>
+                      </label>
+
+                      <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+                        <span>Sort:</span>
+                        <select
+                          value={sortOrder}
+                          onChange={(e) => setSortOrder(e.target.value as SortOrder)}
+                          className="h-8 rounded-md border border-input bg-background px-2.5 text-xs font-semibold text-foreground outline-none focus:border-primary"
+                        >
+                          <option value="plays">Most Played</option>
+                          <option value="rating">Highest Rated</option>
+                          <option value="newest">Newest</option>
+                        </select>
+                      </label>
+
+                      {activeFilterCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={resetFilters}
+                          className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold text-accent hover:bg-accent-subtle"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Reset
+                        </button>
+                      )}
                     </div>
-                  </Link>
-                ))}
-              </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Results Grid or Filter Empty State */}
+              {filteredResults.length > 0 ? (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                  {filteredResults.map((puzzle, index) => (
+                    <Link
+                      key={puzzle.id}
+                      href={`/puzzle/${puzzle.slug}`}
+                      style={{ animationDelay: `${Math.min(index, 12) * 45}ms` }}
+                      className="group block animate-fade-in border border-[#e7decb] bg-card p-2.5 shadow-[0_10px_30px_-22px_rgba(80,60,25,0.4)] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_20px_40px_-24px_rgba(80,60,25,0.5)] dark:border-[#3b3327]"
+                    >
+                      <div className="relative aspect-[1.55/1] overflow-hidden bg-muted">
+                        <SafeImage
+                          src={puzzle.image_url}
+                          alt={puzzle.title}
+                          fill
+                          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                          className="object-cover transition duration-700 group-hover:scale-[1.04]"
+                        />
+                        <span
+                          className={cn(
+                            'absolute right-2.5 top-2.5 rounded-full px-2.5 py-0.5 text-xs font-semibold shadow-sm',
+                            getDifficultyStyle(puzzle.difficulty)
+                          )}
+                        >
+                          {puzzle.difficulty}
+                        </span>
+                      </div>
+                      <div className="px-1.5 pb-1.5 pt-3">
+                        <h3 className="font-display text-[19px] font-semibold leading-tight text-foreground transition-colors group-hover:text-accent">
+                          {puzzle.title}
+                        </h3>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {puzzle.piece_count} pcs
+                        </p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-border bg-card/60 py-14 text-center">
+                  <p className="font-display text-xl font-semibold text-foreground">
+                    No matching puzzles with these filters
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Try adjusting difficulty or piece count to see all {searchResults.length} results.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={resetFilters} className="mt-4">
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset filters
+                  </Button>
+                </div>
+              )}
             </div>
           ) : query ? (
             <div className="animate-fade-in py-16 text-center">

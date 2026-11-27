@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { fetchPuzzleBySlug } from '@/lib/data/public'
+import { getPuzzleBySlug } from '@/lib/data/server'
 import { puzzleDescription } from '@/lib/seo'
 
 export async function generateMetadata({
@@ -8,7 +8,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>
 }): Promise<Metadata> {
   const { slug } = await params
-  const puzzle = await fetchPuzzleBySlug(slug)
+  const puzzle = await getPuzzleBySlug(slug).catch(() => null)
 
   if (!puzzle) {
     return {

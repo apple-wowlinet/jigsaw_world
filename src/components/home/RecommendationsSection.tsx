@@ -38,12 +38,23 @@ export function RecommendationsSection({ puzzles }: { puzzles: PublicPuzzle[] })
   const [activeFilter, setActiveFilter] = useState<Filter>('For You')
 
   const recommended = useMemo(() => {
-    const items = puzzles.slice(4)
-    if (activeFilter === 'For You') return items
-    if (activeFilter === '500+ Pieces') {
-      return items.filter((item) => item.piece_count >= 500)
-    }
-    return items.filter((item) => item.difficulty === activeFilter)
+    const tail = puzzles.slice(4)
+    if (activeFilter === 'For You') return tail.slice(0, 4)
+
+    const matchesFilter = (item: PublicPuzzle) =>
+      activeFilter === '500+ Pieces'
+        ? item.piece_count >= 500
+        : item.difficulty === activeFilter
+
+    const primary = tail.filter(matchesFilter)
+    if (primary.length >= 4) return primary.slice(0, 4)
+
+    const seen = new Set(primary.map((item) => item.uuid))
+    const fallback = puzzles
+      .slice(0, 4)
+      .filter((item) => matchesFilter(item) && !seen.has(item.uuid))
+
+    return [...primary, ...fallback].slice(0, 4)
   }, [activeFilter, puzzles])
 
   return (
@@ -139,8 +150,11 @@ export function RecommendationsSection({ puzzles }: { puzzles: PublicPuzzle[] })
             </Link>
           ))}
           {recommended.length === 0 && (
-            <div className="rounded-lg border border-dashed border-border bg-card px-5 py-10 text-sm text-muted-foreground sm:col-span-2 lg:col-span-4">
-              No published puzzles match this selection.
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-card px-5 py-10 text-sm text-muted-foreground sm:col-span-2 lg:col-span-4">
+              <span>No featured puzzles match this filter right now.</span>
+              <Link href="/categories" className="font-semibold text-accent hover:underline">
+                Browse full catalogue →
+              </Link>
             </div>
           )}
         </div>

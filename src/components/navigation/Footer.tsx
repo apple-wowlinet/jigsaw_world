@@ -12,6 +12,7 @@ const footerLinks = {
   ],
   explore: [
     { href: '/daily', label: 'Daily Puzzle' },
+    { href: '/create', label: 'Create Custom Puzzle' },
     { href: '/leaderboard', label: 'Leaderboard' },
     { href: '/explore/weekly', label: 'Most Played This Week' },
     { href: '/explore/all-time', label: 'Most Played All Time' },

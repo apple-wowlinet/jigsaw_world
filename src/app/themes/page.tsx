@@ -1,5 +1,7 @@
 import type { Metadata } from 'next'
 import { ThemesBrowser } from '@/components/themes/ThemesBrowser'
+import { getThemes } from '@/lib/data/server'
+import { mergeThemeCatalogue } from '@/lib/data/theme-catalogue'
 import { DEFAULT_SOCIAL_IMAGE } from '@/lib/seo'
 
 export const metadata: Metadata = {
@@ -24,6 +26,7 @@ export const metadata: Metadata = {
   },
 }
 
-export default function ThemesPage() {
-  return <ThemesBrowser />
+export default async function ThemesPage() {
+  const remoteThemes = await getThemes()
+  return <ThemesBrowser initialThemes={mergeThemeCatalogue(remoteThemes)} />
 }

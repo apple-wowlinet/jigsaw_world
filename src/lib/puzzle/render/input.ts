@@ -26,7 +26,7 @@ export class InputController {
   private dragBefore: Map<Piece, { x: number; y: number }> | null = null;
   private pinchDist = 0;
   private lastTap = { time: 0, x: 0, y: 0 };
-  private hoverPiece: Piece | null = null;
+  private lastScreenPt: { x: number; y: number } | null = null;
 
   private onPointerDown = (e: PointerEvent) => this.pointerDown(e);
   private onPointerMove = (e: PointerEvent) => this.pointerMove(e);
@@ -98,38 +98,38 @@ export class InputController {
     const w = this.game.viewport.toWorld(sp.x, sp.y);
     const piece = this.game.core.pointerDown(w.x, w.y);
     if (piece) {
-      this.mode = 'drag';
-      this.hoverPiece = piece;
-      this.dragBefore = null;
-      sfx.pick();
-      // 触屏双击旋转
-      if (e.pointerType === 'touch') {
+      // 触屏双击旋转：直接旋转并结束此次触摸，避免同时拖块
+      if (e.pointerType === 'touch' && this.game.core.rotationEnabled) {
         const now = performance.now();
         if (
           now - this.lastTap.time < DOUBLE_TAP_MS &&
           Math.hypot(sp.x - this.lastTap.x, sp.y - this.lastTap.y) < DOUBLE_TAP_DIST
         ) {
+          this.cancelDrag();
+          this.pointers.delete(e.pointerId);
+          this.mode = 'idle';
+          this.lastTap = { time: 0, x: 0, y: 0 };
           this.game.rotateGroupAnimated(piece, 1);
+          return;
         }
         this.lastTap = { time: now, x: sp.x, y: sp.y };
       }
+      this.mode = 'drag';
+      this.dragBefore = null;
+      this.game.markDirty();
+      sfx.pick();
     } else {
       this.mode = 'pan';
     }
   }
 
   private pointerMove(e: PointerEvent) {
+    const sp = this.screenPoint(e);
+    this.lastScreenPt = sp;
     const info = this.pointers.get(e.pointerId);
     if (!info) {
-      // 无按下状态时记录 hover（供 R 键旋转）
-      if (this.mode === 'idle') {
-        const sp = this.screenPoint(e);
-        const w = this.game.viewport.toWorld(sp.x, sp.y);
-        this.hoverPiece = this.game.core.pick(w.x, w.y);
-      }
       return;
     }
-    const sp = this.screenPoint(e);
 
     if (this.mode === 'pinch' && this.pointers.size >= 2) {
       info.sx = sp.x;
@@ -138,6 +138,7 @@ export class InputController {
       if (this.pinchDist > 0 && d > 0) {
         const center = this.pointerCenter();
         this.game.viewport.zoomAt(center.x, center.y, d / this.pinchDist);
+        this.game.markDirty();
       }
       this.pinchDist = d;
       return;
@@ -145,9 +146,10 @@ export class InputController {
 
     if (this.mode === 'drag') {
       const w = this.game.viewport.toWorld(sp.x, sp.y);
-      this.game.core.pointerMove(w.x, w.y);
+      if (this.game.core.pointerMove(w.x, w.y)) this.game.markDirty();
     } else if (this.mode === 'pan') {
       this.game.viewport.panBy(sp.x - info.sx, sp.y - info.sy);
+      this.game.markDirty();
     }
     info.sx = sp.x;
     info.sy = sp.y;
@@ -170,6 +172,7 @@ export class InputController {
         : null;
       this.game.core.pointerUp();
       if (before) this.game.animateModelJump(before);
+      this.game.markDirty();
     }
     if (this.pointers.size === 0) this.mode = 'idle';
   }
@@ -179,6 +182,7 @@ export class InputController {
       // 视为原地放下（不算 move）
       this.game.core.drag.moved = false;
       this.game.core.pointerUp();
+      this.game.markDirty();
     }
   }
 
@@ -190,21 +194,26 @@ export class InputController {
     const sp = this.screenPoint(e);
     const factor = Math.pow(1.1, -e.deltaY / 100);
     this.game.viewport.zoomAt(sp.x, sp.y, factor);
+    this.game.markDirty();
   }
 
   private keyDown(e: KeyboardEvent) {
     if (this.game.paused) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key !== 'r' && e.key !== 'R') return;
-    // 优先旋转正在拖的组，否则悬停块
-    const target = this.game.core.drag?.piece ?? this.hoverPiece;
+    // 优先旋转正在拖的组，否则按当前指针坐标即时命中
+    const target =
+      this.game.core.drag?.piece ??
+      (this.lastScreenPt
+        ? (() => {
+            const w = this.game.viewport.toWorld(this.lastScreenPt.x, this.lastScreenPt.y);
+            return this.game.core.pick(w.x, w.y);
+          })()
+        : null);
     if (!target) return;
     e.preventDefault();
     this.game.rotateGroupAnimated(target, e.shiftKey ? -1 : 1);
-    // 拖拽中旋转后，重算指针偏移，避免块瞬移
-    const d = this.game.core.drag;
-    if (d && d.piece === target) {
-      // pivot 位置不变，无需处理 offset（offset 相对 pivot 块）
-    }
   }
 
   /* ---------------- helpers ---------------- */

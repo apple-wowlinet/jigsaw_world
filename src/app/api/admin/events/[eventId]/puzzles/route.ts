@@ -1,21 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { isAdminTokenValid } from '@/lib/admin-auth'
+import { isAdminRequestAuthorized } from '@/lib/admin-auth'
 import { createSupabaseAdminClient } from '@/lib/supabase-admin'
 
 interface RouteContext {
   params: Promise<{ eventId: string }>
 }
 
-function isAuthorized(request: NextRequest) {
-  return isAdminTokenValid(request.nextUrl.searchParams.get('admin_token'))
-}
-
 function unauthorized() {
-  return NextResponse.json({ error: 'Invalid or missing admin_token.' }, { status: 401 })
+  return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 })
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  if (!isAuthorized(request)) return unauthorized()
+  if (!isAdminRequestAuthorized(request)) return unauthorized()
 
   try {
     const { eventId } = await context.params
@@ -41,7 +37,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 }
 
 export async function DELETE(request: NextRequest, context: RouteContext) {
-  if (!isAuthorized(request)) return unauthorized()
+  if (!isAdminRequestAuthorized(request)) return unauthorized()
 
   const puzzleId = request.nextUrl.searchParams.get('puzzle_id')
   if (!puzzleId) {

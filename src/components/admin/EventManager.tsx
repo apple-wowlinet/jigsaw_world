@@ -2,11 +2,13 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import {
   CalendarDays,
   CheckCircle2,
   ExternalLink,
   Loader2,
+  LogOut,
   Plus,
   Save,
   Search,
@@ -17,7 +19,6 @@ import type { AdminEvent, AdminEventsData, AdminPuzzle } from '@/lib/admin-event
 import { cn } from '@/lib/utils'
 
 interface EventManagerProps {
-  adminToken: string
   initialData: AdminEventsData
 }
 
@@ -74,7 +75,8 @@ async function readResponse<T>(response: Response): Promise<T> {
   return payload as T
 }
 
-export function EventManager({ adminToken, initialData }: EventManagerProps) {
+export function EventManager({ initialData }: EventManagerProps) {
+  const router = useRouter()
   const firstEvent = initialData.events[0] ?? null
   const [data, setData] = useState(initialData)
   const [selectedEventId, setSelectedEventId] = useState<string | null>(firstEvent?.id ?? null)
@@ -83,6 +85,7 @@ export function EventManager({ adminToken, initialData }: EventManagerProps) {
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
   const [pendingPuzzleId, setPendingPuzzleId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -100,8 +103,17 @@ export function EventManager({ adminToken, initialData }: EventManagerProps) {
       .slice(0, 20)
   }, [assignedPuzzleIds, data.puzzles, search])
 
-  const apiUrl = (path = '') =>
-    `/api/admin/events${path}?admin_token=${encodeURIComponent(adminToken)}`
+  const apiUrl = (path = '') => `/api/admin/events${path}`
+
+  const handleSignOut = async () => {
+    setSigningOut(true)
+    try {
+      await fetch('/api/admin/auth', { method: 'DELETE' })
+      router.refresh()
+    } finally {
+      setSigningOut(false)
+    }
+  }
 
   const resetFeedback = () => {
     setError(null)
@@ -195,7 +207,7 @@ export function EventManager({ adminToken, initialData }: EventManagerProps) {
     resetFeedback()
     setDeleting(true)
     try {
-      const response = await fetch(`${apiUrl()}&id=${encodeURIComponent(selectedEvent.id)}`, {
+      const response = await fetch(`${apiUrl()}?id=${encodeURIComponent(selectedEvent.id)}`, {
         method: 'DELETE',
       })
       await readResponse(response)
@@ -242,7 +254,7 @@ export function EventManager({ adminToken, initialData }: EventManagerProps) {
 
     try {
       const response = await fetch(
-        `${apiUrl(`/${encodeURIComponent(selectedEvent.id)}/puzzles`)}&puzzle_id=${encodeURIComponent(puzzle.id)}`,
+        `${apiUrl(`/${encodeURIComponent(selectedEvent.id)}/puzzles`)}?puzzle_id=${encodeURIComponent(puzzle.id)}`,
         { method: 'DELETE' }
       )
       await readResponse(response)
@@ -266,9 +278,20 @@ export function EventManager({ adminToken, initialData }: EventManagerProps) {
             <h1 className="font-display mt-1 text-4xl font-semibold">Event manager</h1>
             <p className="mt-2 text-sm text-muted-foreground">Create events and curate the puzzles included in each one.</p>
           </div>
-          <button type="button" onClick={startCreate} className="btn btn-primary btn-md">
-            <Plus className="h-4 w-4" /> New event
-          </button>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={startCreate} className="btn btn-primary btn-md">
+              <Plus className="h-4 w-4" /> New event
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              disabled={signingOut}
+              className="btn btn-outline btn-md"
+            >
+              {signingOut ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
+              Sign out
+            </button>
+          </div>
         </div>
 
         {(error || notice) && (

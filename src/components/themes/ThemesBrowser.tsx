@@ -11,11 +11,14 @@ import {
   type PublicTheme,
 } from '@/lib/data/theme-catalogue'
 
-export function ThemesBrowser() {
-  const [themes, setThemes] = useState<PublicTheme[]>(themeCatalogue)
+export function ThemesBrowser({ initialThemes }: { initialThemes?: PublicTheme[] }) {
+  const [themes, setThemes] = useState<PublicTheme[]>(
+    initialThemes && initialThemes.length ? initialThemes : themeCatalogue
+  )
   const [query, setQuery] = useState('')
 
   useEffect(() => {
+    if (initialThemes && initialThemes.length) return
     let cancelled = false
 
     fetchThemes().then((remoteThemes) => {
@@ -27,7 +30,7 @@ export function ThemesBrowser() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [initialThemes])
 
   const filteredThemes = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase()

@@ -7,6 +7,7 @@ type Theme = 'light' | 'dark' | 'system'
 interface ThemeContextType {
   theme: Theme
   resolvedTheme: 'light' | 'dark'
+  mounted: boolean
   setTheme: (theme: Theme) => void
   toggleTheme: () => void
 }
@@ -14,42 +15,33 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
 
 function getSystemTheme(): 'light' | 'dark' {
-  if (typeof window === 'undefined') {
-    return 'light'
-  }
-
+  if (typeof window === 'undefined') return 'light'
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
 function getStoredTheme(): Theme {
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined') return 'system'
+  try {
+    const savedTheme = localStorage.getItem('theme')
+    return savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system'
+      ? savedTheme
+      : 'system'
+  } catch {
     return 'system'
   }
-
-  const savedTheme = localStorage.getItem('theme')
-  return savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system'
-    ? savedTheme
-    : 'system'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(getStoredTheme)
-  const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(getSystemTheme)
-  const resolvedTheme = theme === 'system' ? systemTheme : theme
+  // Initialize uniformly across SSR and initial client render to avoid hydration mismatch.
+  const [theme, setThemeState] = useState<Theme>('system')
+  const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>('light')
+  const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
-    const root = document.documentElement
+    setThemeState(getStoredTheme())
+    setSystemTheme(getSystemTheme())
+    setMounted(true)
 
-    if (resolvedTheme === 'dark') {
-      root.classList.add('dark')
-    } else {
-      root.classList.remove('dark')
-    }
-
-    localStorage.setItem('theme', theme)
-  }, [theme, resolvedTheme])
-
-  useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
     const handleChange = () => setSystemTheme(mediaQuery.matches ? 'dark' : 'light')
 
@@ -57,12 +49,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => mediaQuery.removeEventListener('change', handleChange)
   }, [])
 
+  const resolvedTheme = theme === 'system' ? systemTheme : theme
+
+  useEffect(() => {
+    if (!mounted) return
+    const root = document.documentElement
+    root.classList.toggle('dark', resolvedTheme === 'dark')
+    try {
+      localStorage.setItem('theme', theme)
+    } catch {
+      /* ignore */
+    }
+  }, [mounted, theme, resolvedTheme])
+
   const setTheme = (newTheme: Theme) => {
     setThemeState(newTheme)
   }
 
   const toggleTheme = () => {
-    setThemeState(prev => {
+    setThemeState((prev) => {
       if (prev === 'light') return 'dark'
       if (prev === 'dark') return 'system'
       return 'light'
@@ -70,7 +75,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, resolvedTheme, mounted, setTheme, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   )

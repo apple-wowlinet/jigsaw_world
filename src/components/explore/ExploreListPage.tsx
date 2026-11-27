@@ -205,6 +205,14 @@ export function ExploreListPage({ mode, initialPuzzles }: { mode: ExploreMode; i
 
   const resetToFirstPage = () => setCurrentPage(1)
 
+  const goToPage = (page: number) => {
+    setCurrentPage(page)
+    document.getElementById('explore-grid')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    })
+  }
+
   return (
     <div className="min-h-screen bg-background">
       <div className="mx-auto max-w-[1380px] px-4 pb-16 pt-6 sm:px-6 lg:px-8">
@@ -331,7 +339,7 @@ export function ExploreListPage({ mode, initialPuzzles }: { mode: ExploreMode; i
             </p>
           </div>
         ) : (
-          <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <section id="explore-grid" className="scroll-mt-24 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
             {paginatedPuzzles.map((puzzle, index) => (
               <PuzzleCard
                 key={puzzle.uuid}
@@ -349,7 +357,7 @@ export function ExploreListPage({ mode, initialPuzzles }: { mode: ExploreMode; i
           <PaginationButton
             label="Previous page"
             disabled={safePage === 1}
-            onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
+            onClick={() => goToPage(Math.max(1, safePage - 1))}
           >
             <ChevronLeft className="h-4 w-4" />
           </PaginationButton>
@@ -358,7 +366,7 @@ export function ExploreListPage({ mode, initialPuzzles }: { mode: ExploreMode; i
               <button
                 key={item}
                 type="button"
-                onClick={() => setCurrentPage(item)}
+                onClick={() => goToPage(item)}
                 aria-label={`Page ${item}`}
                 aria-current={item === safePage ? 'page' : undefined}
                 className={cn(
@@ -382,7 +390,7 @@ export function ExploreListPage({ mode, initialPuzzles }: { mode: ExploreMode; i
           <PaginationButton
             label="Next page"
             disabled={safePage === totalPages}
-            onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
+            onClick={() => goToPage(Math.min(totalPages, safePage + 1))}
           >
             <ChevronRight className="h-4 w-4" />
           </PaginationButton>

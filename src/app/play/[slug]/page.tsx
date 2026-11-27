@@ -6,6 +6,7 @@ import { useState, useEffect, useRef, Suspense, useCallback, useMemo } from 'rea
 import {
   Play, Pause, RotateCcw, Clock, Shuffle, Eye, EyeOff,
   ChevronLeft, ChevronRight, Star, X, Volume2, VolumeX, RefreshCw, Info,
+  Frame, Image as ImageIcon, Maximize2, Palette, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -26,7 +27,7 @@ import { ResumeDialog } from '@/components/puzzle/ResumeDialog'
 import { clearPuzzleSaves, loadSave, storeSave, clearSave, getRotationPref, setRotationPref } from '@/lib/puzzle/storage/save-store'
 import { getImage } from '@/lib/puzzle/storage/image-store'
 import { sfx } from '@/lib/puzzle/audio/sfx'
-import { fetchPuzzleBySlug } from '@/lib/data/public'
+import { fetchPuzzleBySlug, fetchPuzzles } from '@/lib/data/public'
 import { useAuth } from '@/components/auth/AuthProvider'
 import {
   abandonGameSession,
@@ -96,6 +97,18 @@ function PlayPuzzleContent() {
   const [progress, setProgress] = useState(0)
   const [moves, setMoves] = useState(0)
   const [showPreview, setShowPreview] = useState(true)
+  const [edgesOnly, setEdgesOnly] = useState(false)
+  const [showMiniPreview, setShowMiniPreview] = useState(false)
+  const [boardSurface, setBoardSurface] = useState<'default' | 'light' | 'dark'>('default')
+  const [showRestartConfirm, setShowRestartConfirm] = useState(false)
+  const [reloadNonce, setReloadNonce] = useState(0)
+  const [customTitle, setCustomTitle] = useState<string | null>(null)
+  const [nextPuzzle, setNextPuzzle] = useState<{
+    slug: string
+    title: string
+    image_url: string
+    piece_count: number
+  } | null>(null)
   const [muted, setMuted] = useState(false)
   const [rotationOn, setRotationOn] = useState(false)
   const [choices, setChoices] = useState<PieceChoice[]>([])
@@ -120,12 +133,17 @@ function PlayPuzzleContent() {
   const timerStartRef = useRef(0)
   const timerLockedRef = useRef(0)
   const timerRunningRef = useRef(false)
+  const isCompletedRef = useRef(false)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const serverSessionRef = useRef<string | null>(null)
   const serverStartRef = useRef<Promise<string> | null>(null)
   const serverAttemptRef = useRef(0)
   const serverClockQueueRef = useRef<Promise<void>>(Promise.resolve())
   const lastCheckpointRef = useRef({ sessionId: '', progress: 0, at: 0 })
+
+  useEffect(() => {
+    isCompletedRef.current = isCompleted
+  }, [isCompleted])
 
   useEffect(() => {
     if (isCustom) return
@@ -154,7 +172,7 @@ function PlayPuzzleContent() {
         ? {
             id: 'custom',
             slug: 'custom',
-            title: 'My Puzzle',
+            title: customTitle || 'My Puzzle',
             image_url: '',
             difficulty: 'medium',
             piece_count: 100,
@@ -162,7 +180,7 @@ function PlayPuzzleContent() {
         : null
     }
     return remotePuzzle
-  }, [isCustom, idbKey, remotePuzzle])
+  }, [isCustom, idbKey, customTitle, remotePuzzle])
 
   // 上传拼图与目录拼图只在图片来源上有区别；后续构建及玩法完全共用。
   const imageSource = useMemo<PuzzleImageSource | null>(() => {
@@ -175,14 +193,15 @@ function PlayPuzzleContent() {
   const pieceCount = choice?.nop ?? 0
   const puzzleLoading = !isCustom && loadedRemoteSlug !== slug
   const completedImageUrl = useMemo(() => {
-    if (!subject) return puzzle?.image_url ?? ''
+    if (!isCompleted) return ''
+    if (!isCustom || !subject) return puzzle?.image_url ?? ''
 
     try {
       return subject.canvas.toDataURL('image/jpeg', 0.9)
     } catch {
       return puzzle?.image_url ?? ''
     }
-  }, [puzzle?.image_url, subject])
+  }, [isCompleted, isCustom, puzzle?.image_url, subject])
   const currentGameQuery = searchParams?.toString()
   const loginHref = `/login?next=${encodeURIComponent(
     `/play/${slug}${currentGameQuery ? `?${currentGameQuery}` : ''}`
@@ -294,29 +313,23 @@ function PlayPuzzleContent() {
     saveTimerRef.current = setTimeout(flushSave, 500)
   }, [flushSave])
 
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') flushSave()
-    }
-    window.addEventListener('visibilitychange', onHide)
-    window.addEventListener('pagehide', flushSave)
-    return () => {
-      window.removeEventListener('visibilitychange', onHide)
-      window.removeEventListener('pagehide', flushSave)
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    }
-  }, [flushSave])
-
   /* ---------------- 图片加载 + 构建 ---------------- */
 
-  const loadSource = useCallback(async (): Promise<HTMLImageElement | ImageBitmap> => {
+  const loadSource = useCallback(async (): Promise<{
+    img: HTMLImageElement | ImageBitmap
+    name?: string
+  }> => {
     if (!imageSource) throw new Error('missing-image')
     if (imageSource.type === 'stored') {
       const rec = await getImage(imageSource.key)
       if (!rec) throw new Error('missing-image')
-      return createImageBitmap(rec.blob, { imageOrientation: 'from-image' })
+      const bitmap = await createImageBitmap(rec.blob, { imageOrientation: 'from-image' })
+      return {
+        img: bitmap,
+        name: rec.name ? rec.name.replace(/\.[^/.]+$/, '') : undefined,
+      }
     }
-    return Utils.loadImage(getCanvasImageUrl(imageSource.url))
+    return { img: await Utils.loadImage(getCanvasImageUrl(imageSource.url)) }
   }, [imageSource])
 
   /** 针对档位生成最优 subject（块尺寸 × 初始缩放 最大化）并应用 */
@@ -338,14 +351,29 @@ function PlayPuzzleContent() {
     let cancelled = false
     ;(async () => {
       try {
-        const img = await loadSource()
-        if (cancelled) return
+        const { img, name } = await loadSource()
+        if (cancelled) {
+          if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) {
+            img.close()
+          }
+          return
+        }
+        if (name) setCustomTitle(name)
         setIsReady(false)
         setLoadError(null)
         const wrap = canvasWrapRef.current
         const boardW = Math.max(320, wrap?.clientWidth ?? window.innerWidth)
         const boardH = Math.max(320, wrap?.clientHeight ?? window.innerHeight - 180)
         boardRef.current = { w: boardW, h: boardH }
+        const previousImg = imgRef.current
+        if (
+          previousImg &&
+          previousImg !== img &&
+          typeof ImageBitmap !== 'undefined' &&
+          previousImg instanceof ImageBitmap
+        ) {
+          previousImg.close()
+        }
         imgRef.current = img
         // 自动尺寸只用于计算档位基准
         const autoSub = Subject.create(img, boardW, boardH)
@@ -398,8 +426,16 @@ function PlayPuzzleContent() {
     })()
     return () => {
       cancelled = true
+      if (
+        imgRef.current &&
+        typeof ImageBitmap !== 'undefined' &&
+        imgRef.current instanceof ImageBitmap
+      ) {
+        imgRef.current.close()
+        imgRef.current = null
+      }
     }
-  }, [puzzle, puzzleId, loadSource, applyChoice, isCustom, isDaily])
+  }, [puzzle, puzzleId, loadSource, applyChoice, isCustom, isDaily, reloadNonce])
 
   /* ---------------- 续玩选择 ---------------- */
 
@@ -658,14 +694,24 @@ function PlayPuzzleContent() {
     abandonActiveSession()
     pauseClock()
     setRecordingState('waiting')
+    setShowRestartConfirm(false)
     setIsCompleted(false)
     setIsReady(false)
     setTimer(0)
     setProgress(0)
     setMoves(0)
     setPendingSave(null)
+    setNextPuzzle(null)
     setSeed((Math.random() * 1e9) | 0)
   }, [choice, puzzleId, abandonActiveSession, pauseClock])
+
+  const requestRestart = useCallback(() => {
+    if (isReady && !isCompleted && (progress > 0 || moves > 0)) {
+      setShowRestartConfirm(true)
+      return
+    }
+    resetGame()
+  }, [isCompleted, isReady, moves, progress, resetGame])
 
   const togglePause = useCallback(() => {
     syncServerClock(isPlaying)
@@ -680,6 +726,72 @@ function PlayPuzzleContent() {
       gameRef.current?.setPaused(false)
     }
   }, [isPlaying, pauseClock, flushSave, syncServerClock])
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') {
+        flushSave()
+        if (timerRunningRef.current && !isCompletedRef.current) {
+          syncServerClock(true)
+          pauseClock()
+          gameRef.current?.setPaused(true)
+        }
+      }
+    }
+    window.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', flushSave)
+    return () => {
+      window.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', flushSave)
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    }
+  }, [flushSave, pauseClock, syncServerClock])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      const tag = (event.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (resumeCandidate || showRestartConfirm || isCompleted) return
+
+      if (event.code === 'Space') {
+        if (!isReady) return
+        event.preventDefault()
+        togglePause()
+      } else if (event.key === 'p' || event.key === 'P') {
+        setShowPreview((v) => !v)
+      } else if (event.key === 'f' || event.key === 'F') {
+        gameRef.current?.fitWorld()
+      } else if (event.key === 'e' || event.key === 'E') {
+        setEdgesOnly((v) => !v)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isCompleted, isReady, resumeCandidate, showRestartConfirm, togglePause])
+
+  useEffect(() => {
+    if (!isCompleted || isCustom || !puzzle) return
+    let cancelled = false
+
+    fetchPuzzles({ limit: 8, orderBy: 'weekly' }).then((candidates) => {
+      if (cancelled) return
+      const next = candidates.find((item) => item.slug !== puzzle.slug)
+      if (next) {
+        setNextPuzzle({
+          slug: next.slug,
+          title: next.title,
+          image_url: next.image_url,
+          piece_count: next.piece_count,
+        })
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [isCompleted, isCustom, puzzle])
 
   const toggleMute = useCallback(() => {
     sfx.ensureContext()
@@ -754,7 +866,23 @@ function PlayPuzzleContent() {
           {loadError ? (
             <>
               <p className="text-foreground font-medium mb-4">{loadError}</p>
-              <Button onClick={() => router.push('/create')}>Create a puzzle</Button>
+              {isCustom ? (
+                <Button onClick={() => router.push('/create')}>Create a puzzle</Button>
+              ) : (
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <Button
+                    onClick={() => {
+                      setLoadError(null)
+                      setReloadNonce((n) => n + 1)
+                    }}
+                  >
+                    Retry
+                  </Button>
+                  <Button variant="outline" onClick={() => router.push('/categories')}>
+                    Browse puzzles
+                  </Button>
+                </div>
+              )}
             </>
           ) : !puzzleLoading && !puzzle ? (
             <>
@@ -919,9 +1047,59 @@ function PlayPuzzleContent() {
                     ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
                     : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
                 )}
-                title="Toggle reference image"
+                title="Toggle board ghost image (P)"
+                aria-pressed={showPreview}
               >
                 {showPreview ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setShowMiniPreview((v) => !v)}
+                className={cn(
+                  'border border-transparent transition-all',
+                  showMiniPreview
+                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
+                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
+                )}
+                title="Toggle reference photo card"
+                aria-pressed={showMiniPreview}
+              >
+                <ImageIcon className="h-4 w-4" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setEdgesOnly((v) => !v)}
+                className={cn(
+                  'border border-transparent transition-all',
+                  edgesOnly
+                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
+                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
+                )}
+                title="Show edge pieces only (E)"
+                aria-pressed={edgesOnly}
+              >
+                <Frame className="h-4 w-4" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() =>
+                  setBoardSurface((s) => (s === 'default' ? 'light' : s === 'light' ? 'dark' : 'default'))
+                }
+                className={cn(
+                  'border border-transparent transition-all',
+                  boardSurface !== 'default'
+                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
+                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
+                )}
+                title={`Board surface: ${boardSurface} (click to cycle)`}
+              >
+                <Palette className="h-4 w-4" />
               </Button>
 
               <Button
@@ -952,7 +1130,7 @@ function PlayPuzzleContent() {
               )}
 
               <Button
-                onClick={resetGame}
+                onClick={requestRestart}
                 variant="outline"
                 size="sm"
                 className="bg-secondary/60 text-foreground border-border/60 hover:bg-secondary dark:bg-white/[0.06] dark:text-white dark:border-white/15 dark:hover:bg-white/10 dark:hover:border-white/25"
@@ -969,7 +1147,14 @@ function PlayPuzzleContent() {
       <div className="flex-1 min-h-0 overflow-hidden">
         <div
           ref={canvasWrapRef}
-          className="relative w-full h-full min-h-[500px] bg-card dark:bg-[#13131a] rounded-2xl shadow-lg overflow-hidden"
+          className={cn(
+            'relative w-full h-full min-h-0 rounded-2xl shadow-lg overflow-hidden transition-colors',
+            boardSurface === 'light'
+              ? 'bg-[#f4efe6]'
+              : boardSurface === 'dark'
+                ? 'bg-[#16181f]'
+                : 'bg-card dark:bg-[#13131a]'
+          )}
         >
           <PuzzleCanvas
             ref={gameRef}
@@ -979,6 +1164,7 @@ function PlayPuzzleContent() {
             seed={seed}
             rotationEnabled={rotationOn}
             showPreview={showPreview}
+            edgesOnly={edgesOnly}
             save={pendingSave}
             onProgress={setProgress}
             onComplete={handleComplete}
@@ -986,6 +1172,76 @@ function PlayPuzzleContent() {
             onDirty={scheduleSave}
             onReady={handleReady}
           />
+
+          {/* 视口缩放与居中控制 */}
+          {isReady && isPlaying && !isCompleted && !resumeCandidate && (
+            <div className="absolute bottom-3 left-3 z-[900] flex items-center gap-1 rounded-xl border border-border/70 bg-card/90 p-1 shadow-md backdrop-blur-md dark:border-white/10 dark:bg-[#13131a]/85">
+              <button
+                type="button"
+                onClick={() => gameRef.current?.zoomOut()}
+                aria-label="Zoom out"
+                title="Zoom out"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10"
+              >
+                <ZoomOut className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => gameRef.current?.fitWorld()}
+                aria-label="Fit puzzle to screen"
+                title="Fit to screen (F)"
+                className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Fit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => gameRef.current?.zoomIn()}
+                aria-label="Zoom in"
+                title="Zoom in"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10"
+              >
+                <ZoomIn className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* 悬浮高清参考图卡片 */}
+          {showMiniPreview && subject && isReady && !isCompleted && (
+            <div className="absolute bottom-3 right-3 z-[900] w-40 sm:w-52 overflow-hidden rounded-xl border border-border bg-card/95 p-1.5 shadow-xl backdrop-blur-md dark:border-white/15 dark:bg-[#13131a]/95">
+              <div className="mb-1 flex items-center justify-between px-1">
+                <span className="text-[11px] font-semibold text-muted-foreground">Reference</span>
+                <button
+                  type="button"
+                  onClick={() => setShowMiniPreview(false)}
+                  aria-label="Close reference photo"
+                  className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-muted">
+                {puzzle.image_url ? (
+                  <Image
+                    src={puzzle.image_url}
+                    alt={`${puzzle.title} reference`}
+                    fill
+                    unoptimized
+                    sizes="208px"
+                    className="object-contain"
+                  />
+                ) : (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={subject.canvas.toDataURL('image/jpeg', 0.8)}
+                    alt="Puzzle reference"
+                    className="h-full w-full object-contain"
+                  />
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 暂停遮罩 */}
           {isReady && !isPlaying && !isCompleted && !resumeCandidate && (
@@ -1021,6 +1277,45 @@ function PlayPuzzleContent() {
               onResume={resumeFromSave}
               onRestart={restartFresh}
             />
+          )}
+
+          {/* 重置确认弹窗 */}
+          {showRestartConfirm && (
+            <div className="absolute inset-0 z-[1500] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+              <Card
+                role="dialog"
+                aria-modal="true"
+                aria-label="Confirm restart"
+                className="w-full max-w-sm border border-border bg-card shadow-2xl animate-fade-in dark:border-white/10"
+              >
+                <CardContent className="space-y-4 p-6 text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+                    <RotateCcw className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-foreground">Restart this puzzle?</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Your current progress ({progress}% · {moves} moves) will be cleared.
+                    </p>
+                  </div>
+                  <div className="flex gap-3">
+                    <Button
+                      variant="outline"
+                      onClick={() => setShowRestartConfirm(false)}
+                      className="flex-1"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      onClick={resetGame}
+                      className="flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    >
+                      Restart Puzzle
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           )}
 
           {/* Completion Modal */}
@@ -1139,11 +1434,17 @@ function PlayPuzzleContent() {
                       Replay Puzzle
                     </Button>
                     <Button
-                      onClick={() => router.push('/explore/weekly')}
+                      onClick={() =>
+                        router.push(
+                          nextPuzzle
+                            ? `/play/${nextPuzzle.slug}?pieces=${pieceCount || nextPuzzle.piece_count}`
+                            : '/explore/weekly'
+                        )
+                      }
                       size="lg"
                       className="btn-shine w-full text-base font-bold shadow-lg shadow-primary/20"
                     >
-                      Next Puzzle
+                      {nextPuzzle ? 'Next Puzzle' : 'Explore More'}
                       <ChevronRight className="ml-2 h-5 w-5" />
                     </Button>
                   </div>

@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import type { LeaderboardEntry, LeaderboardPeriod, LeaderboardResult } from '@/lib/types'
 
@@ -17,8 +18,11 @@ function isEntry(value: unknown): value is LeaderboardEntry {
     && isCount(entry.totalTimeSeconds)
 }
 
-export async function fetchLeaderboard(period: LeaderboardPeriod): Promise<LeaderboardResult> {
-  const { data, error } = await supabase.rpc('get_global_leaderboard', {
+export async function fetchLeaderboard(
+  period: LeaderboardPeriod,
+  client: SupabaseClient = supabase
+): Promise<LeaderboardResult> {
+  const { data, error } = await client.rpc('get_global_leaderboard', {
     p_period: period,
     p_limit: 50,
   })

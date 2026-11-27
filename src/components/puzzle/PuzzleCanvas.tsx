@@ -19,7 +19,11 @@ import type { PuzzleGame } from '@/lib/puzzle/render/pixi-renderer'
 export interface PuzzleCanvasHandle {
   scatter: (partial: boolean) => void
   setPreview: (show: boolean) => void
+  setEdgesOnly: (enabled: boolean) => void
   setPaused: (paused: boolean) => void
+  zoomIn: () => void
+  zoomOut: () => void
+  fitWorld: () => void
   getSave: (elapsed: number) => SaveGameV6 | null
   isComplete: () => boolean
   getMoves: () => number
@@ -33,6 +37,7 @@ export interface PuzzleCanvasProps {
   seed: number
   rotationEnabled: boolean
   showPreview: boolean
+  edgesOnly?: boolean
   save?: SaveGameV6 | null
   onProgress?: (pct: number) => void
   onComplete?: () => void
@@ -82,6 +87,7 @@ export const PuzzleCanvas = forwardRef<PuzzleCanvasHandle, PuzzleCanvasProps>(
           game.destroy()
           return
         }
+        game.setEdgesOnly(Boolean(cbRef.current.edgesOnly))
         gameRef.current = game
         cbRef.current.onReady?.()
       })()
@@ -104,10 +110,19 @@ export const PuzzleCanvas = forwardRef<PuzzleCanvasHandle, PuzzleCanvasProps>(
       gameRef.current?.setPreview(props.showPreview)
     }, [props.showPreview])
 
+    // 仅看边角块开关变化即时生效（不重建游戏）
+    useEffect(() => {
+      gameRef.current?.setEdgesOnly(Boolean(props.edgesOnly))
+    }, [props.edgesOnly])
+
     useImperativeHandle(ref, () => ({
       scatter: (partial) => gameRef.current?.scatter(partial),
       setPreview: (show) => gameRef.current?.setPreview(show),
+      setEdgesOnly: (enabled) => gameRef.current?.setEdgesOnly(enabled),
       setPaused: (paused) => gameRef.current?.setPaused(paused),
+      zoomIn: () => gameRef.current?.zoomBy(1.2),
+      zoomOut: () => gameRef.current?.zoomBy(1 / 1.2),
+      fitWorld: () => gameRef.current?.fitWorld(),
       getSave: (elapsed) => gameRef.current?.getSave(elapsed) ?? null,
       isComplete: () => gameRef.current?.core.complete ?? false,
       getMoves: () => gameRef.current?.core.moves ?? 0,
