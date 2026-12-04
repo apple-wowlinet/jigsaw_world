@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Frame, Palette, PanelBottomClose, Sparkles } from 'lucide-react'
+import { Check, Frame, Palette, PanelBottomClose, Sparkles } from 'lucide-react'
 import type { TrayPieceItem } from '@/lib/puzzle/render/pixi-renderer'
+import { Tooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 export interface PieceTrayProps {
@@ -61,6 +62,12 @@ export function PieceTray({
     () => items.reduce((sum, item) => sum + (item.isEdge ? 1 : 0), 0),
     [items]
   )
+
+  useEffect(() => {
+    if (filterEdges && !edgesOnly && edgeCount === 0 && items.length > 0) {
+      setFilterEdges(false)
+    }
+  }, [edgeCount, edgesOnly, filterEdges, items.length])
 
   const visibleItems = useMemo(() => {
     const filtered = activeEdgeFilter ? items.filter((item) => item.isEdge) : items.slice()
@@ -140,47 +147,69 @@ export function PieceTray({
       >
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setFilterEdges(false)}
-              disabled={edgesOnly}
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors',
-                !activeEdgeFilter
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-secondary/70 text-muted-foreground hover:text-foreground disabled:opacity-50'
-              )}
+            <div
+              role="group"
+              aria-label="Filter tray pieces"
+              className="flex items-center gap-0.5 rounded-lg border border-border/70 bg-secondary/50 p-0.5 dark:border-white/10 dark:bg-white/[0.04]"
             >
-              All ({items.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterEdges(true)}
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors',
-                activeEdgeFilter
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-secondary/70 text-muted-foreground hover:text-foreground'
-              )}
+              <button
+                type="button"
+                onClick={() => setFilterEdges(false)}
+                disabled={edgesOnly}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed',
+                  !activeEdgeFilter
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground disabled:opacity-50'
+                )}
+              >
+                All ({items.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterEdges(true)}
+                disabled={edgeCount === 0 && !activeEdgeFilter}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+                  activeEdgeFilter
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Frame className="h-3 w-3" />
+                Edges ({edgeCount})
+              </button>
+            </div>
+
+            <span className="mx-1 h-4 w-px bg-border/80 dark:bg-white/15" aria-hidden="true" />
+
+            <Tooltip
+              side="top"
+              label={sortByColor ? 'Sorted by color (click for default order)' : 'Sort pieces by color'}
             >
-              <Frame className="h-3 w-3" />
-              Edges ({edgeCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSortByColor((v) => !v)}
-              aria-pressed={sortByColor}
-              title="Sort tray pieces by color"
-              className={cn(
-                'inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-semibold transition-colors',
-                sortByColor
-                  ? 'border-accent/40 bg-accent-subtle text-accent'
-                  : 'border-border bg-background text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <Palette className="h-3 w-3" />
-              Color Sort
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (filterEdges && edgeCount === 0 && !edgesOnly) {
+                    setFilterEdges(false)
+                    setSortByColor(true)
+                    return
+                  }
+                  setSortByColor((v) => !v)
+                }}
+                aria-pressed={sortByColor}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors cursor-pointer',
+                  sortByColor
+                    ? 'border-primary/40 bg-primary text-primary-foreground shadow-sm'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Palette className="h-3 w-3" />
+                <span>Color Sort</span>
+                {sortByColor && <Check className="h-3 w-3" />}
+              </button>
+            </Tooltip>
           </div>
 
           <div className="flex items-center gap-3">
@@ -205,7 +234,9 @@ export function PieceTray({
             <span>
               {items.length === 0
                 ? 'All loose pieces are on the board.'
-                : 'No edge pieces left in the tray.'}
+                : edgesOnly
+                  ? 'All edge pieces are on the board — press E to show all pieces.'
+                  : 'No edge pieces left in the tray.'}
             </span>
           </div>
         ) : (

@@ -20,6 +20,8 @@ export class PuzzleCore {
   /** 世界尺寸（可能大于屏幕，配合视口缩放） */
   W = 0;
   H = 0;
+  initialW = 0;
+  initialH = 0;
   pieces: Piece[] = [];
   choice: PieceChoice | null = null;
   subject: SubjectData | null = null;
@@ -83,11 +85,63 @@ export class PuzzleCore {
     );
     this.W = world.W;
     this.H = world.H;
+    this.initialW = world.W;
+    this.initialH = world.H;
     this.complete = false;
     this.moves = 0;
     this.zCounter = 0;
     this.scatter(false);
     this.invalidateZOrder();
+  }
+
+  /** 计算保证参考图、所有拼块与初始容量的最小对称世界尺寸 */
+  getMinWorldSize(): { W: number; H: number } {
+    const cx = this.W / 2;
+    const cy = this.H / 2;
+    let maxHalfW = (this.subject?.width ?? 0) / 2;
+    let maxHalfH = (this.subject?.height ?? 0) / 2;
+
+    for (const p of this.pieces) {
+      const b = pieceBounds(p);
+      maxHalfW = Math.max(maxHalfW, cx - b.x, b.x + b.w - cx);
+      maxHalfH = Math.max(maxHalfH, cy - b.y, b.y + b.h - cy);
+    }
+
+    return {
+      W: Math.max(this.initialW, Math.ceil(maxHalfW * 2)),
+      H: Math.max(this.initialH, Math.ceil(maxHalfH * 2)),
+    };
+  }
+
+  /**
+   * 居中调整世界尺寸，同步平移所有拼块以保持与居中参考底图的相对位置不变。
+   */
+  resizeWorld(
+    targetW: number,
+    targetH: number
+  ): { dx: number; dy: number; changed: boolean } {
+    const min = this.getMinWorldSize();
+    const nextW = Math.max(min.W, Math.round(targetW));
+    const nextH = Math.max(min.H, Math.round(targetH));
+    if (nextW === this.W && nextH === this.H) {
+      return { dx: 0, dy: 0, changed: false };
+    }
+
+    const dx = (nextW - this.W) / 2;
+    const dy = (nextH - this.H) / 2;
+    this.W = nextW;
+    this.H = nextH;
+
+    for (const p of this.pieces) {
+      p.x += dx;
+      p.y += dy;
+    }
+    if (this.drag) {
+      this.drag.startX += dx;
+      this.drag.startY += dy;
+    }
+
+    return { dx, dy, changed: true };
   }
 
   invalidateZOrder() {

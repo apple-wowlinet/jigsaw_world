@@ -7,10 +7,11 @@ import {
   Play, Pause, RotateCcw, Clock, Shuffle, Eye, EyeOff,
   ChevronLeft, ChevronRight, Star, X, Volume2, VolumeX, RefreshCw, Info,
   Frame, Image as ImageIcon, Maximize2, Palette, ZoomIn, ZoomOut,
-  Sparkles, PanelBottom, Maximize, Minimize, RotateCw,
+  Sparkles, PanelBottom, Maximize, Minimize, RotateCw, SlidersHorizontal,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Tooltip } from '@/components/ui/tooltip'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { Utils } from '@/lib/puzzle/core/utils'
@@ -66,6 +67,17 @@ type RecordingState =
   | 'local'
   | 'failed'
 
+const BOARD_MAT_OPTIONS: Array<{
+  id: 'default' | 'felt' | 'baize' | 'linen'
+  label: string
+  swatch: string
+}> = [
+  { id: 'default', label: 'Default', swatch: 'bg-card border-border' },
+  { id: 'felt', label: 'Felt', swatch: 'bg-[#363940] border-white/20' },
+  { id: 'baize', label: 'Baize', swatch: 'bg-[#1d352a] border-white/20' },
+  { id: 'linen', label: 'Linen', swatch: 'bg-[#efe8da] border-[#c8bc9e]' },
+]
+
 function parseRequestedPieceCount(value: string | null): number | null {
   if (value === null) return null
   const parsed = Number(value)
@@ -103,6 +115,7 @@ function PlayPuzzleContent() {
   const [showMiniPreview, setShowMiniPreview] = useState(false)
   const [boardSurface, setBoardSurface] = useState<'default' | 'felt' | 'baize' | 'linen'>('default')
   const [focusMode, setFocusMode] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(false)
   const [trayOpen, setTrayOpen] = useState(false)
   const [trayVersion, setTrayVersion] = useState(0)
   const [showRestartConfirm, setShowRestartConfirm] = useState(false)
@@ -133,6 +146,7 @@ function PlayPuzzleContent() {
   const pageWrapRef = useRef<HTMLDivElement>(null)
   const canvasWrapRef = useRef<HTMLDivElement>(null)
   const trayRef = useRef<HTMLDivElement>(null)
+  const optionsMenuRef = useRef<HTMLDivElement>(null)
   const gameRef = useRef<PuzzleCanvasHandle>(null)
   const imgRef = useRef<HTMLImageElement | ImageBitmap | null>(null)
   const baseSizeRef = useRef({ w: 0, h: 0 }) // 自动尺寸（档位计算基准）
@@ -791,52 +805,80 @@ function PlayPuzzleContent() {
     }
   }, [])
 
-  const cycleBoardSurface = useCallback(() => {
-    setBoardSurface((current) => {
-      const next =
-        current === 'default'
-          ? 'felt'
-          : current === 'felt'
-            ? 'baize'
-            : current === 'baize'
-              ? 'linen'
-              : 'default'
-      try {
-        localStorage.setItem('jw:board-surface', next)
-      } catch {
-        /* ignore */
-      }
-      return next
-    })
-  }, [])
-
-  const toggleFocusMode = useCallback(() => {
-    setFocusMode((prev) => {
-      const next = !prev
-      if (next) {
-        document.documentElement.dataset.playFocus = 'true'
-        if (!document.fullscreenElement) {
-          void pageWrapRef.current?.requestFullscreen?.().catch(() => undefined)
-        }
-      } else {
-        delete document.documentElement.dataset.playFocus
-        if (document.fullscreenElement) {
-          void document.exitFullscreen?.().catch(() => undefined)
-        }
-      }
-      requestAnimationFrame(() => gameRef.current?.resize())
-      return next
-    })
+  const selectBoardSurface = useCallback((next: 'default' | 'felt' | 'baize' | 'linen') => {
+    setBoardSurface(next)
+    try {
+      localStorage.setItem('jw:board-surface', next)
+    } catch {
+      /* ignore */
+    }
   }, [])
 
   useEffect(() => {
-    const onFullscreenChange = () => {
-      if (!document.fullscreenElement && document.documentElement.dataset.playFocus === 'true') {
-        requestAnimationFrame(() => gameRef.current?.resize())
+    if (!optionsOpen) return
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (optionsMenuRef.current && !optionsMenuRef.current.contains(event.target as Node)) {
+        setOptionsOpen(false)
       }
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOptionsOpen(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [optionsOpen])
+
+  const toggleFocusMode = useCallback(() => {
+    const next = !focusMode
+    if (next) {
+      document.documentElement.dataset.playFocus = 'true'
+      setFocusMode(true)
+      if (!document.fullscreenElement) {
+        void pageWrapRef.current?.requestFullscreen?.().catch(() => undefined)
+      }
+    } else {
+      delete document.documentElement.dataset.playFocus
+      setFocusMode(false)
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => undefined)
+      }
+    }
+    requestAnimationFrame(() => gameRef.current?.resize({ forceFit: true }))
+  }, [focusMode])
+
+  useEffect(() => {
+    let raf1 = 0
+    let raf2 = 0
+    const onFullscreenChange = () => {
+      const isFullscreen = Boolean(document.fullscreenElement)
+      if (isFullscreen) {
+        document.documentElement.dataset.playFocus = 'true'
+        setFocusMode(true)
+      } else {
+        delete document.documentElement.dataset.playFocus
+        setFocusMode(false)
+      }
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          gameRef.current?.resize({ forceFit: true })
+        })
+      })
     }
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => {
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
       document.removeEventListener('fullscreenchange', onFullscreenChange)
       delete document.documentElement.dataset.playFocus
     }
@@ -1004,12 +1046,12 @@ function PlayPuzzleContent() {
       )}
     >
       {/* Game Header */}
-      <header className="bg-card dark:bg-[#13131a] border-b border-border dark:border-white/10 px-4 sm:px-6 py-2">
+      <header className="relative z-[1000] bg-card dark:bg-[#13131a] border-b border-border dark:border-white/10 px-4 sm:px-6 py-2">
         <h1 className="sr-only">{puzzle.title}</h1>
-        <div className="w-full flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
+        <div className="w-full flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-3">
             <Link href="/">
-              <Button variant="ghost" size="icon" className="hidden sm:flex dark:hover:bg-white/10">
+              <Button variant="ghost" size="icon" className="hidden sm:flex dark:hover:bg-white/10" aria-label="Back to home">
                 <ChevronLeft className="h-5 w-5" />
               </Button>
             </Link>
@@ -1049,7 +1091,7 @@ function PlayPuzzleContent() {
               {recordingState !== 'waiting' && (
                 <span
                   className={cn(
-                    'hidden rounded px-2 py-0.5 text-xs font-semibold md:inline',
+                    'hidden rounded px-2 py-0.5 text-xs font-semibold 2xl:inline',
                     recordingState === 'recording' || recordingState === 'verified'
                       ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
                       : (recordingState === 'connecting' || recordingState === 'saving')
@@ -1079,206 +1121,410 @@ function PlayPuzzleContent() {
             </div>
           </div>
 
-          <div className="flex min-w-0 items-center justify-between sm:justify-end gap-2 sm:gap-4">
-            {/* Timer */}
-            <div className="flex shrink-0 items-center gap-2 bg-secondary/80 dark:bg-[#0f172a] border border-border/60 dark:border-primary/35 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl shadow-sm dark:shadow-[0_0_0_1px_rgba(96,165,250,0.12)]">
-              <Clock className="h-4 w-4 text-primary dark:text-primary" />
-              <span className="text-lg sm:text-xl font-mono font-extrabold text-foreground dark:text-white tabular-nums tracking-tight dark:drop-shadow-[0_0_6px_rgba(255,255,255,0.18)]">
-                {formatTime(timer)}
-              </span>
+          <div className="flex min-w-0 flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-2.5">
+            {/* Group 1: View / Reference Tools */}
+            <div
+              role="group"
+              aria-label="Reference tools"
+              className="flex items-center gap-0.5 rounded-xl border border-border/70 bg-secondary/50 p-1 dark:border-white/10 dark:bg-white/[0.04]"
+            >
+              <Tooltip side="bottom" label={showPreview ? 'Hide ghost image' : 'Show ghost image'} shortcut="P">
+                <button
+                  type="button"
+                  onClick={() => setShowPreview((v) => !v)}
+                  aria-label="Toggle board ghost image"
+                  aria-pressed={showPreview}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all cursor-pointer',
+                    showPreview
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10'
+                  )}
+                >
+                  {showPreview ? <Eye className="h-3.5 w-3.5 shrink-0" /> : <EyeOff className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="hidden xl:inline">Ghost</span>
+                </button>
+              </Tooltip>
+
+              <Tooltip side="bottom" label={showMiniPreview ? 'Hide reference photo' : 'Show reference photo'}>
+                <button
+                  type="button"
+                  onClick={() => setShowMiniPreview((v) => !v)}
+                  aria-label="Toggle reference photo card"
+                  aria-pressed={showMiniPreview}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all cursor-pointer',
+                    showMiniPreview
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10'
+                  )}
+                >
+                  <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Photo</span>
+                </button>
+              </Tooltip>
             </div>
 
-            {/* Progress - Circular */}
-            <div className="hidden sm:flex items-center gap-2">
-              <div className="relative w-12 h-12">
-                <svg className="w-full h-full -rotate-90" viewBox="0 0 44 44">
-                  <circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" strokeWidth="4" className="text-secondary dark:text-white/15" />
-                  <circle
-                    cx="22" cy="22" r="18" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round"
-                    className="text-primary transition-all duration-500 drop-shadow-[0_0_6px_rgba(96,165,250,0.5)]"
-                    style={{
-                      strokeDasharray: `${2 * Math.PI * 18}`,
-                      strokeDashoffset: `${2 * Math.PI * 18 * (1 - progress / 100)}`,
+            {/* Group 2: Piece Organization Tools */}
+            <div
+              role="group"
+              aria-label="Piece tools"
+              className="flex items-center gap-0.5 rounded-xl border border-border/70 bg-secondary/50 p-1 dark:border-white/10 dark:bg-white/[0.04]"
+            >
+              <Tooltip side="bottom" label={edgesOnly ? 'Show all pieces' : 'Show edge pieces only'} shortcut="E">
+                <button
+                  type="button"
+                  onClick={() => setEdgesOnly((v) => !v)}
+                  aria-label="Show edge pieces only"
+                  aria-pressed={edgesOnly}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all cursor-pointer',
+                    edgesOnly
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10'
+                  )}
+                >
+                  <Frame className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Edges</span>
+                </button>
+              </Tooltip>
+
+              <Tooltip side="bottom" label={trayOpen ? 'Close piece tray' : 'Open piece tray'} shortcut="T">
+                <button
+                  type="button"
+                  onClick={() => setTrayOpen((v) => !v)}
+                  disabled={!isReady || isCompleted}
+                  aria-label="Toggle piece tray"
+                  aria-pressed={trayOpen}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
+                    trayOpen
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10'
+                  )}
+                >
+                  <PanelBottom className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Tray</span>
+                </button>
+              </Tooltip>
+
+              <Tooltip
+                side="bottom"
+                label={trayOpen ? 'Close tray to tidy pieces on board' : 'Organize & color-sort loose pieces'}
+              >
+                <button
+                  type="button"
+                  onClick={() => gameRef.current?.tidyUnsolved({ edgesOnly, sortByColor: true })}
+                  disabled={!isReady || isCompleted || trayOpen}
+                  aria-label="Organize and color-sort loose pieces"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-muted-foreground transition-all hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Tidy</span>
+                </button>
+              </Tooltip>
+
+              {rotationOn && (
+                <Tooltip side="bottom" label="Rotate active piece" shortcut="R">
+                  <button
+                    type="button"
+                    onClick={() => gameRef.current?.rotateSelected(1)}
+                    disabled={!isReady || !isPlaying || isCompleted}
+                    aria-label="Rotate piece clockwise"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-muted-foreground transition-all hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <RotateCw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden 2xl:inline">Rotate</span>
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+
+            {/* Group 3: Canvas / Viewport Controls */}
+            <div
+              role="group"
+              aria-label="Canvas controls"
+              className="flex items-center gap-0.5 rounded-xl border border-border/70 bg-secondary/50 p-1 dark:border-white/10 dark:bg-white/[0.04]"
+            >
+              <Tooltip side="bottom" label="Zoom out">
+                <button
+                  type="button"
+                  onClick={() => gameRef.current?.zoomOut()}
+                  disabled={!isReady || isCompleted}
+                  aria-label="Zoom out"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-all hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+
+              <Tooltip side="bottom" label="Fit puzzle to screen" shortcut="F">
+                <button
+                  type="button"
+                  onClick={() => gameRef.current?.fitWorld()}
+                  disabled={!isReady || isCompleted}
+                  aria-label="Fit puzzle to screen"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-muted-foreground transition-all hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Maximize2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Fit</span>
+                </button>
+              </Tooltip>
+
+              <Tooltip side="bottom" label="Zoom in">
+                <button
+                  type="button"
+                  onClick={() => gameRef.current?.zoomIn()}
+                  disabled={!isReady || isCompleted}
+                  aria-label="Zoom in"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-all hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+
+              <span className="mx-0.5 h-4 w-px bg-border/80 dark:bg-white/15" aria-hidden="true" />
+
+              <Tooltip
+                side="bottom"
+                label={focusMode ? 'Exit full screen' : 'Full screen'}
+                shortcut={focusMode ? 'Esc' : undefined}
+              >
+                <button
+                  type="button"
+                  onClick={toggleFocusMode}
+                  aria-label={focusMode ? 'Exit full screen' : 'Enter full screen'}
+                  aria-pressed={focusMode}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-all cursor-pointer',
+                    focusMode
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:bg-card/80 hover:text-foreground dark:hover:bg-white/10'
+                  )}
+                >
+                  {focusMode ? <Minimize className="h-3.5 w-3.5 shrink-0" /> : <Maximize className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="hidden 2xl:inline">{focusMode ? 'Exit' : 'Full'}</span>
+                </button>
+              </Tooltip>
+            </div>
+
+            {/* Group 4: Options Popover */}
+            <div ref={optionsMenuRef} className="relative">
+              <Tooltip side="bottom" align="end" label="Board mat, audio, rotation & reset">
+                <button
+                  type="button"
+                  onClick={() => setOptionsOpen((open) => !open)}
+                  aria-haspopup="menu"
+                  aria-expanded={optionsOpen}
+                  aria-label="Puzzle options"
+                  className={cn(
+                    'inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all cursor-pointer',
+                    optionsOpen
+                      ? 'border-primary/40 bg-primary/10 text-primary dark:bg-primary/20'
+                      : 'border-border/70 bg-secondary/50 text-foreground hover:bg-secondary dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/10'
+                  )}
+                >
+                  <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                  <span className="hidden 2xl:inline">Options</span>
+                </button>
+              </Tooltip>
+
+              {optionsOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-2 z-[1100] w-72 rounded-2xl border border-border bg-card p-2 shadow-xl dark:border-white/15 dark:bg-[#13131a]"
+                >
+                  {/* Board Mat */}
+                  <div className="px-2 py-1.5">
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                      <Palette className="h-3.5 w-3.5" />
+                      <span>Board Mat</span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {BOARD_MAT_OPTIONS.map((mat) => {
+                        const active = boardSurface === mat.id
+                        return (
+                          <button
+                            key={mat.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => selectBoardSurface(mat.id)}
+                            className={cn(
+                              'flex flex-col items-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] transition-colors cursor-pointer',
+                              active
+                                ? 'border-primary bg-primary/10 text-foreground font-semibold'
+                                : 'border-border/60 bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground dark:border-white/10 dark:bg-white/[0.03]'
+                            )}
+                          >
+                            <span className={cn('h-4 w-4 rounded-full border', mat.swatch)} />
+                            <span>{mat.label}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="my-1.5 border-t border-border/70 dark:border-white/10" />
+
+                  {/* Sound Effects */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={toggleMute}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-sm text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 font-medium">
+                      {muted ? (
+                        <VolumeX className="h-4 w-4 text-muted-foreground" />
+                      ) : (
+                        <Volume2 className="h-4 w-4 text-primary" />
+                      )}
+                      <span>Sound Effects</span>
+                    </span>
+                    <span
+                      className={cn(
+                        'rounded-md px-2 py-0.5 text-[11px] font-semibold',
+                        muted
+                          ? 'bg-secondary text-muted-foreground'
+                          : 'bg-primary/10 text-primary'
+                      )}
+                    >
+                      {muted ? 'Muted' : 'On'}
+                    </span>
+                  </button>
+
+                  {/* Piece Rotation */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isDaily}
+                    onClick={() => {
+                      setOptionsOpen(false)
+                      toggleRotation()
                     }}
-                  />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="text-xs font-bold text-foreground tabular-nums">{progress}</span>
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-sm text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <span className="flex items-center gap-2.5 text-left">
+                      <RefreshCw
+                        className={cn(
+                          'h-4 w-4 shrink-0',
+                          rotationOn ? 'text-primary' : 'text-muted-foreground'
+                        )}
+                      />
+                      <span>
+                        <span className="block font-medium leading-tight">Piece Rotation</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {isDaily ? 'Disabled in daily' : 'R key / right-click'}
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={cn(
+                        'rounded-md px-2 py-0.5 text-[11px] font-semibold',
+                        rotationOn
+                          ? 'bg-primary/10 text-primary'
+                          : 'bg-secondary text-muted-foreground'
+                      )}
+                    >
+                      {rotationOn ? 'On' : 'Off'}
+                    </span>
+                  </button>
+
+                  <div className="my-1.5 border-t border-border/70 dark:border-white/10" />
+
+                  {/* Scatter Loose Pieces */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!isReady || isCompleted}
+                    onClick={() => {
+                      setOptionsOpen(false)
+                      gameRef.current?.scatter(true)
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Shuffle className="h-4 w-4 text-muted-foreground" />
+                    <span>Scatter loose pieces</span>
+                  </button>
+
+                  {/* Restart Puzzle */}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOptionsOpen(false)
+                      requestRestart()
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-foreground transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Restart puzzle</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <span className="hidden sm:block h-6 w-px bg-border/70 dark:bg-white/10" aria-hidden="true" />
+
+            {/* Group 4: Session Status + Primary Action */}
+            <div className="flex items-center gap-2">
+              {/* Timer */}
+              <div className="flex shrink-0 items-center gap-2 bg-secondary/80 dark:bg-[#0f172a] border border-border/60 dark:border-primary/35 px-3 py-1.5 rounded-xl shadow-sm dark:shadow-[0_0_0_1px_rgba(96,165,250,0.12)]">
+                <Clock className="h-4 w-4 text-primary dark:text-primary" />
+                <span className="text-base sm:text-lg font-mono font-extrabold text-foreground dark:text-white tabular-nums tracking-tight dark:drop-shadow-[0_0_6px_rgba(255,255,255,0.18)]">
+                  {formatTime(timer)}
+                </span>
+              </div>
+
+              {/* Progress - Circular */}
+              <div className="hidden sm:flex items-center">
+                <div className="relative w-10 h-10">
+                  <svg className="w-full h-full -rotate-90" viewBox="0 0 44 44">
+                    <circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" strokeWidth="4" className="text-secondary dark:text-white/15" />
+                    <circle
+                      cx="22" cy="22" r="18" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round"
+                      className="text-primary transition-all duration-500 drop-shadow-[0_0_6px_rgba(96,165,250,0.5)]"
+                      style={{
+                        strokeDasharray: `${2 * Math.PI * 18}`,
+                        strokeDashoffset: `${2 * Math.PI * 18 * (1 - progress / 100)}`,
+                      }}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <span className="text-[11px] font-bold text-foreground tabular-nums">{progress}</span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Control buttons (swipeable on small screens) */}
-            <div className="flex items-center gap-2 min-w-0 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleMute}
-                className="bg-secondary/60 text-foreground border border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10 transition-all"
-                title={muted ? 'Unmute' : 'Mute'}
+              <Tooltip
+                side="bottom"
+                align="end"
+                label={isPlaying ? 'Pause timer' : 'Resume game'}
+                shortcut="Space"
               >
-                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleRotation}
-                disabled={isDaily}
-                className={cn(
-                  'border border-transparent transition-all',
-                  rotationOn
-                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
-                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
+                {!isPlaying ? (
+                  <Button
+                    onClick={togglePause}
+                    size="sm"
+                    className="btn-shine shadow-md shadow-primary/20 dark:shadow-primary/30"
+                    disabled={!isReady || isCompleted}
+                  >
+                    <Play className="h-4 w-4 mr-1" />
+                    Start
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={togglePause}
+                    variant="outline"
+                    size="sm"
+                    className="bg-secondary/60 text-foreground border-border/60 hover:bg-secondary dark:bg-white/[0.06] dark:text-white dark:border-white/15 dark:hover:bg-white/10 dark:hover:border-white/25"
+                  >
+                    <Pause className="h-4 w-4 mr-1" />
+                    Pause
+                  </Button>
                 )}
-                title={isDaily ? 'Rotation is disabled for daily challenges' : rotationOn ? 'Turn off rotation mode' : 'Turn on rotation mode (R key / right-click / double-click to rotate)'}
-              >
-                <RefreshCw className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setShowPreview((v) => !v)}
-                className={cn(
-                  'border border-transparent transition-all',
-                  showPreview
-                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
-                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
-                )}
-                title="Toggle board ghost image (P)"
-                aria-pressed={showPreview}
-              >
-                {showPreview ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setShowMiniPreview((v) => !v)}
-                className={cn(
-                  'border border-transparent transition-all',
-                  showMiniPreview
-                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
-                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
-                )}
-                title="Toggle reference photo card"
-                aria-pressed={showMiniPreview}
-              >
-                <ImageIcon className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setEdgesOnly((v) => !v)}
-                className={cn(
-                  'border border-transparent transition-all',
-                  edgesOnly
-                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
-                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
-                )}
-                title="Show edge pieces only (E)"
-                aria-pressed={edgesOnly}
-              >
-                <Frame className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={cycleBoardSurface}
-                className={cn(
-                  'border border-transparent transition-all',
-                  boardSurface !== 'default'
-                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
-                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
-                )}
-                title={`Board mat: ${boardSurface} (click to cycle)`}
-              >
-                <Palette className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => gameRef.current?.tidyUnsolved({ edgesOnly, sortByColor: true })}
-                disabled={!isReady || isCompleted || trayOpen}
-                className="bg-secondary/60 text-foreground border border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10 transition-all"
-                title={trayOpen ? 'Close tray to organize pieces on board' : 'Organize & color-sort loose pieces'}
-              >
-                <Sparkles className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setTrayOpen((v) => !v)}
-                disabled={!isReady || isCompleted}
-                className={cn(
-                  'border border-transparent transition-all',
-                  trayOpen
-                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
-                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
-                )}
-                title="Toggle piece tray (T)"
-                aria-pressed={trayOpen}
-              >
-                <PanelBottom className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => gameRef.current?.scatter(true)}
-                className="bg-secondary/60 text-foreground border border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10 transition-all"
-                title="Scatter untouched pieces"
-              >
-                <Shuffle className="h-4 w-4" />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleFocusMode}
-                className={cn(
-                  'border border-transparent transition-all',
-                  focusMode
-                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
-                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
-                )}
-                title={focusMode ? 'Exit focus mode' : 'Focus / fullscreen mode'}
-                aria-pressed={focusMode}
-              >
-                {focusMode ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-              </Button>
-
-              {!isPlaying ? (
-                <Button onClick={togglePause} size="sm" className="btn-shine shadow-md shadow-primary/20 dark:shadow-primary/30" disabled={!isReady || isCompleted}>
-                  <Play className="h-4 w-4 mr-1" />
-                  Start
-                </Button>
-              ) : (
-                <Button
-                  onClick={togglePause}
-                  variant="outline"
-                  size="sm"
-                  className="bg-secondary/60 text-foreground border-border/60 hover:bg-secondary dark:bg-white/[0.06] dark:text-white dark:border-white/15 dark:hover:bg-white/10 dark:hover:border-white/25"
-                >
-                  <Pause className="h-4 w-4 mr-1" />
-                  Pause
-                </Button>
-              )}
-
-              <Button
-                onClick={requestRestart}
-                variant="outline"
-                size="sm"
-                className="bg-secondary/60 text-foreground border-border/60 hover:bg-secondary dark:bg-white/[0.06] dark:text-white dark:border-white/15 dark:hover:bg-white/10 dark:hover:border-white/25"
-                title="Restart puzzle"
-              >
-                <RotateCcw className="h-4 w-4" />
-              </Button>
+              </Tooltip>
             </div>
           </div>
         </div>
@@ -1317,51 +1563,6 @@ function PlayPuzzleContent() {
             onTrayChange={() => setTrayVersion((v) => v + 1)}
             onReady={handleReady}
           />
-
-          {/* 视口缩放与居中控制 */}
-          {isReady && isPlaying && !isCompleted && !resumeCandidate && (
-            <div className="absolute bottom-3 left-3 z-[900] flex items-center gap-1 rounded-xl border border-border/70 bg-card/90 p-1 shadow-md backdrop-blur-md dark:border-white/10 dark:bg-[#13131a]/85">
-              <button
-                type="button"
-                onClick={() => gameRef.current?.zoomOut()}
-                aria-label="Zoom out"
-                title="Zoom out"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10"
-              >
-                <ZoomOut className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => gameRef.current?.fitWorld()}
-                aria-label="Fit puzzle to screen"
-                title="Fit to screen (F)"
-                className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Fit</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => gameRef.current?.zoomIn()}
-                aria-label="Zoom in"
-                title="Zoom in"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-secondary dark:hover:bg-white/10"
-              >
-                <ZoomIn className="h-4 w-4" />
-              </button>
-              {rotationOn && (
-                <button
-                  type="button"
-                  onClick={() => gameRef.current?.rotateSelected(1)}
-                  aria-label="Rotate piece clockwise"
-                  title="Rotate active piece (R)"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border-l border-border/60 pl-1 text-foreground transition-colors hover:bg-secondary dark:border-white/10 dark:hover:bg-white/10"
-                >
-                  <RotateCw className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          )}
 
           {/* 悬浮高清参考图卡片 */}
           {showMiniPreview && subject && isReady && !isCompleted && (

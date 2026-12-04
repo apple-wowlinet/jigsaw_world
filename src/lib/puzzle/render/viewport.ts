@@ -24,9 +24,28 @@ export class Viewport {
   x = 0; // root.position
   y = 0;
   minScale = ZOOM_MIN;
+  maxFitScale = 1.5;
 
   constructor(root: Container) {
     this.root = root;
+  }
+
+  getFitScale(): number {
+    if (
+      this.worldW <= 0 ||
+      this.worldH <= 0 ||
+      this.screenW <= 0 ||
+      this.screenH <= 0
+    ) {
+      return 1;
+    }
+    const fit = Math.min(this.screenW / this.worldW, this.screenH / this.worldH);
+    return Math.min(this.maxFitScale, Math.max(ZOOM_MIN, fit));
+  }
+
+  isAtFit(tolerance = 0.03): boolean {
+    const fit = this.getFitScale();
+    return Math.abs(this.scale - fit) <= Math.max(0.02, fit * tolerance);
   }
 
   resize(screenW: number, screenH: number, worldW: number, worldH: number) {
@@ -43,10 +62,17 @@ export class Viewport {
 
   /** 初始视图：世界居中、恰好完整可见 */
   fitWorld() {
-    const fit = Math.min(this.screenW / this.worldW, this.screenH / this.worldH);
-    this.scale = Math.min(1, fit);
+    this.scale = this.getFitScale();
     this.x = (this.screenW - this.worldW * this.scale) / 2;
     this.y = (this.screenH - this.worldH * this.scale) / 2;
+    this.clampPan();
+    this.apply();
+  }
+
+  /** 世界尺寸居中增减时反向补偿相机偏移，保持手动缩放视口锚定原有区域 */
+  shiftWorld(dx: number, dy: number) {
+    this.x -= dx * this.scale;
+    this.y -= dy * this.scale;
     this.clampPan();
     this.apply();
   }

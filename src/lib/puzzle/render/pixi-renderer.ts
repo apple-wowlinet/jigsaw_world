@@ -29,7 +29,7 @@ import type { SubjectData } from '@/lib/puzzle/core/subject';
 import { bakeAtlas, makeAlphaAt, type AtlasResult } from './atlas';
 import { SnapIndicator } from './snap-indicator';
 import { TweenRunner, easeOutQuad } from './tween';
-import { Viewport } from './viewport';
+import { Viewport, ZOOM_MAX, ZOOM_MIN } from './viewport';
 import { InputController } from './input';
 import { sfx } from '@/lib/puzzle/audio/sfx';
 
@@ -83,6 +83,8 @@ export class PuzzleGame {
   private piecesLayer = new Container();
   private fxLayer = new Container();
   private previewLayer = new Container();
+  private previewSprite: Sprite | null = null;
+  private previewBorder: Graphics | null = null;
   private worldFrame = new Graphics();
   private root = new Container();
   private indicator: SnapIndicator | null = null;
@@ -158,6 +160,7 @@ export class PuzzleGame {
     app.stage.addChild(this.root);
 
     this.viewport = new Viewport(this.root);
+    this.viewport.maxFitScale = Math.min(ZOOM_MAX, Math.max(1.5, this.atlas.bakeDpr));
     this.viewport.resize(app.screen.width, app.screen.height, this.core.W, this.core.H);
     this.viewport.fitWorld();
 
@@ -223,20 +226,28 @@ export class PuzzleGame {
 
   private buildPreview(show: boolean) {
     this.previewLayer.removeChildren().forEach((c) => c.destroy());
-    const rect = this.core.previewRect;
     const tex = Texture.from(this.subject.canvas);
     const sprite = new Sprite(tex);
-    sprite.position.set(rect.x, rect.y);
-    // 预览画布是高分辨率（×dpr），显示为逻辑尺寸
-    sprite.width = rect.w;
-    sprite.height = rect.h;
     sprite.alpha = 0.18;
     const border = new Graphics();
-    border
-      .rect(rect.x, rect.y, rect.w, rect.h)
-      .stroke({ color: 0xffffff, alpha: 0.12, width: 1 });
+    this.previewSprite = sprite;
+    this.previewBorder = border;
+    this.updatePreviewLayout();
     this.previewLayer.addChild(sprite, border);
     this.previewLayer.visible = show;
+  }
+
+  private updatePreviewLayout() {
+    if (!this.previewSprite || !this.previewBorder) return;
+    const rect = this.core.previewRect;
+    this.previewSprite.position.set(rect.x, rect.y);
+    // 预览画布是高分辨率（×dpr），显示为逻辑尺寸
+    this.previewSprite.width = rect.w;
+    this.previewSprite.height = rect.h;
+    this.previewBorder
+      .clear()
+      .rect(rect.x, rect.y, rect.w, rect.h)
+      .stroke({ color: 0xffffff, alpha: 0.12, width: 1 });
   }
 
   private buildSprites() {
@@ -660,20 +671,44 @@ export class PuzzleGame {
     };
   }
 
-  resize() {
-    if (!this.app) return;
+  resize(opts?: { forceFit?: boolean }) {
+    if (!this.app || !this.viewport) return;
+    const prevW = this.app.screen.width;
+    const prevH = this.app.screen.height;
+    const wasFitted = this.viewport.isAtFit();
+
     this.app.resize();
-    this.viewport.resize(
-      this.app.screen.width,
-      this.app.screen.height,
-      this.core.W,
-      this.core.H
+    const screenW = this.app.screen.width;
+    const screenH = this.app.screen.height;
+    if (screenW < 64 || screenH < 64) return;
+    if (!opts?.forceFit && screenW === prevW && screenH === prevH) return;
+
+    const minWorld = this.core.getMinWorldSize();
+    const refScale = Math.min(
+      this.viewport.maxFitScale,
+      Math.max(ZOOM_MIN, Math.min(screenW / minWorld.W, screenH / minWorld.H))
     );
+    const desiredW = Math.ceil(screenW / refScale);
+    const desiredH = Math.ceil(screenH / refScale);
+    const { dx, dy, changed } = this.core.resizeWorld(desiredW, desiredH);
+    if (changed) {
+      this.buildWorldFrame();
+      this.updatePreviewLayout();
+    }
+
+    this.viewport.resize(screenW, screenH, this.core.W, this.core.H);
+    if (opts?.forceFit || wasFitted) {
+      this.viewport.fitWorld();
+    } else if (changed) {
+      this.viewport.shiftWorld(dx, dy);
+    }
     this.markDirty();
   }
 
   destroy() {
     this.destroyed = true;
+    this.previewSprite = null;
+    this.previewBorder = null;
     this.input?.destroy();
     this.indicator?.destroy();
     this.tweens.clear();

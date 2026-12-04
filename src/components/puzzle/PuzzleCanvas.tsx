@@ -31,7 +31,7 @@ export interface PuzzleCanvasHandle {
   zoomIn: () => void
   zoomOut: () => void
   fitWorld: () => void
-  resize: () => void
+  resize: (opts?: { forceFit?: boolean }) => void
   getSave: (elapsed: number) => SaveGameV6 | null
   isComplete: () => boolean
   getMoves: () => number
@@ -102,11 +102,23 @@ export const PuzzleCanvas = forwardRef<PuzzleCanvasHandle, PuzzleCanvasProps>(
         cbRef.current.onReady?.()
       })()
 
-      const onResize = () => gameRef.current?.resize()
+      let resizeRaf = 0
+      const scheduleResize = () => {
+        cancelAnimationFrame(resizeRaf)
+        resizeRaf = requestAnimationFrame(() => gameRef.current?.resize())
+      }
+      const onResize = () => scheduleResize()
       window.addEventListener('resize', onResize)
+      const observer =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(scheduleResize)
+          : null
+      observer?.observe(mount)
 
       return () => {
         token.cancelled = true
+        cancelAnimationFrame(resizeRaf)
+        observer?.disconnect()
         window.removeEventListener('resize', onResize)
         gameRef.current?.destroy()
         gameRef.current = null
@@ -142,7 +154,7 @@ export const PuzzleCanvas = forwardRef<PuzzleCanvasHandle, PuzzleCanvasProps>(
       zoomIn: () => gameRef.current?.zoomBy(1.2),
       zoomOut: () => gameRef.current?.zoomBy(1 / 1.2),
       fitWorld: () => gameRef.current?.fitWorld(),
-      resize: () => gameRef.current?.resize(),
+      resize: (opts) => gameRef.current?.resize(opts),
       getSave: (elapsed) => gameRef.current?.getSave(elapsed) ?? null,
       isComplete: () => gameRef.current?.core.complete ?? false,
       getMoves: () => gameRef.current?.core.moves ?? 0,

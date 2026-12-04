@@ -7,6 +7,7 @@
 import { buildPieces } from '../src/lib/puzzle/core/knife';
 import { scatter, ensureScatterCapacity } from '../src/lib/puzzle/core/scatter';
 import { pieceBounds, Group } from '../src/lib/puzzle/core/group';
+import { PuzzleCore } from '../src/lib/puzzle/core/puzzle-core';
 import type { PieceChoice } from '../src/lib/puzzle/core/types';
 import type { SubjectData } from '../src/lib/puzzle/core/subject';
 
@@ -186,6 +187,62 @@ console.log('3. 归一化坐标往返精度');
     assert(Math.abs(ry - p.y) < 0.05, `y roundtrip err ${Math.abs(ry - p.y)}`);
   }
   console.log('  ✓ toFixed(5) roundtrip < 0.05px');
+}
+
+/* ---------- 4. 动态世界扩展与安全回缩 (resizeWorld) ---------- */
+console.log('4. 动态世界扩展与安全回缩 (resizeWorld)');
+{
+  const sub = mkSubject(490, 326);
+  const choice = choiceFor(490, 326, 48);
+  const core = new PuzzleCore();
+  core.init(sub, choice, 4242, 1400, 650, false);
+
+  const initW = core.W;
+  const initH = core.H;
+  const targetExpandedH = initH + 200;
+  const tracked = core.pieces[0];
+  const initialPreview = core.previewRect;
+  const relX0 = tracked.x - initialPreview.x;
+  const relY0 = tracked.y - initialPreview.y;
+
+  const expand = core.resizeWorld(initW, targetExpandedH);
+  assert(expand.changed === true, 'resizeWorld should expand height');
+  assert(core.H === targetExpandedH, `expected core.H === ${targetExpandedH}, got ${core.H}`);
+
+  const expandedPreview = core.previewRect;
+  assert(
+    Math.abs((tracked.x - expandedPreview.x) - relX0) < 1e-6 &&
+      Math.abs((tracked.y - expandedPreview.y) - relY0) < 1e-6,
+    'piece offset relative to previewRect should stay invariant after expand'
+  );
+  for (const p of core.pieces) {
+    const b = pieceBounds(p);
+    assert(
+      b.x >= -1 && b.y >= -1 && b.x + b.w <= core.W + 1 && b.y + b.h <= core.H + 1,
+      `expanded piece ${p.id} out of bounds`
+    );
+  }
+
+  const shrinkBack = core.resizeWorld(initW, initH);
+  assert(shrinkBack.changed === true, 'resizeWorld should shrink back when safe');
+  assert(core.H === initH, `expected core.H === ${initH} after shrink, got ${core.H}`);
+  const shrunkPreview = core.previewRect;
+  assert(
+    Math.abs((tracked.x - shrunkPreview.x) - relX0) < 1e-6 &&
+      Math.abs((tracked.y - shrunkPreview.y) - relY0) < 1e-6,
+    'piece offset relative to previewRect should stay invariant after shrink'
+  );
+
+  core.resizeWorld(initW, targetExpandedH);
+  tracked.y = targetExpandedH - 40;
+  core.resizeWorld(initW, initH);
+  assert(core.H > initH, `expected core.H > ${initH} to protect moved edge piece, got ${core.H}`);
+  const movedBounds = pieceBounds(tracked);
+  assert(
+    movedBounds.y >= 0 && movedBounds.y + movedBounds.h <= core.H,
+    'moved piece should stay inside [0, core.H] without squishing'
+  );
+  console.log(`  ✓ resizeWorld preserves relative offsets and protects edge pieces (initH=${initH}, protectedH=${core.H})`);
 }
 
 if (failures) {
