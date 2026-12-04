@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 export interface PieceTrayProps {
   items: TrayPieceItem[]
   edgesOnly: boolean
+  onEdgesOnlyChange: (enabled: boolean) => void
   onTakePiece: (pieceId: number, clientX?: number, clientY?: number) => void
   drawThumbnail: (pieceId: number, canvas: HTMLCanvasElement) => boolean
   onClose: () => void
@@ -42,12 +43,12 @@ function TrayThumb({
 export function PieceTray({
   items,
   edgesOnly,
+  onEdgesOnlyChange,
   onTakePiece,
   drawThumbnail,
   onClose,
   trayRef,
 }: PieceTrayProps) {
-  const [filterEdges, setFilterEdges] = useState(false)
   const [sortByColor, setSortByColor] = useState(true)
   const [dragGhost, setDragGhost] = useState<{
     id: number
@@ -56,28 +57,20 @@ export function PieceTray({
     y: number
   } | null>(null)
 
-  const activeEdgeFilter = edgesOnly || filterEdges
-
   const edgeCount = useMemo(
     () => items.reduce((sum, item) => sum + (item.isEdge ? 1 : 0), 0),
     [items]
   )
 
-  useEffect(() => {
-    if (filterEdges && !edgesOnly && edgeCount === 0 && items.length > 0) {
-      setFilterEdges(false)
-    }
-  }, [edgeCount, edgesOnly, filterEdges, items.length])
-
   const visibleItems = useMemo(() => {
-    const filtered = activeEdgeFilter ? items.filter((item) => item.isEdge) : items.slice()
+    const filtered = edgesOnly ? items.filter((item) => item.isEdge) : items.slice()
     if (sortByColor) {
       filtered.sort((a, b) => a.colorSort - b.colorSort || a.id - b.id)
     } else {
       filtered.sort((a, b) => a.id - b.id)
     }
     return filtered
-  }, [activeEdgeFilter, items, sortByColor])
+  }, [edgesOnly, items, sortByColor])
 
   const startDrag = (item: TrayPieceItem, event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 && event.pointerType === 'mouse') return
@@ -154,24 +147,23 @@ export function PieceTray({
             >
               <button
                 type="button"
-                onClick={() => setFilterEdges(false)}
-                disabled={edgesOnly}
+                onClick={() => onEdgesOnlyChange(false)}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed',
-                  !activeEdgeFilter
+                  'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors cursor-pointer',
+                  !edgesOnly
                     ? 'bg-primary text-primary-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground disabled:opacity-50'
+                    : 'text-muted-foreground hover:text-foreground'
                 )}
               >
                 All ({items.length})
               </button>
               <button
                 type="button"
-                onClick={() => setFilterEdges(true)}
-                disabled={edgeCount === 0 && !activeEdgeFilter}
+                onClick={() => onEdgesOnlyChange(true)}
+                disabled={edgeCount === 0 && !edgesOnly}
                 className={cn(
                   'inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed',
-                  activeEdgeFilter
+                  edgesOnly
                     ? 'bg-primary text-primary-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
@@ -190,8 +182,8 @@ export function PieceTray({
               <button
                 type="button"
                 onClick={() => {
-                  if (filterEdges && edgeCount === 0 && !edgesOnly) {
-                    setFilterEdges(false)
+                  if (edgesOnly && edgeCount === 0 && items.length > 0) {
+                    onEdgesOnlyChange(false)
                     setSortByColor(true)
                     return
                   }
@@ -231,13 +223,22 @@ export function PieceTray({
         {visibleItems.length === 0 ? (
           <div className="flex h-[76px] items-center justify-center gap-2 text-xs text-muted-foreground sm:h-[88px]">
             <Sparkles className="h-4 w-4 text-accent" />
-            <span>
-              {items.length === 0
-                ? 'All loose pieces are on the board.'
-                : edgesOnly
-                  ? 'All edge pieces are on the board — press E to show all pieces.'
-                  : 'No edge pieces left in the tray.'}
-            </span>
+            {items.length === 0 ? (
+              <span>All loose pieces are on the board.</span>
+            ) : (
+              <span>
+                No edge pieces left in the tray.{' '}
+                {edgesOnly && (
+                  <button
+                    type="button"
+                    onClick={() => onEdgesOnlyChange(false)}
+                    className="font-semibold text-primary underline underline-offset-2 hover:text-primary/80 cursor-pointer"
+                  >
+                    Show all {items.length} pieces
+                  </button>
+                )}
+              </span>
+            )}
           </div>
         ) : (
           <div className="flex items-center gap-1.5 overflow-x-auto px-0.5 py-1 [scrollbar-width:thin]">

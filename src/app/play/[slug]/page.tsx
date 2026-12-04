@@ -1951,6 +1951,7 @@ function PlayPuzzleContent() {
             trayRef={trayRef}
             items={trayItems}
             edgesOnly={edgesOnly}
+            onEdgesOnlyChange={setEdgesOnly}
             drawThumbnail={(pieceId, canvas) =>
               gameRef.current?.drawPieceThumbnail(pieceId, canvas) ?? false
             }
