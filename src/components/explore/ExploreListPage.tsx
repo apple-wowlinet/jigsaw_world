@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { SafeImage } from '@/components/ui/SafeImage'
+import { PuzzleStatusBadge } from '@/components/ui/PuzzleStatusBadge'
 import Link from 'next/link'
 import {
   ArrowUpDown,
@@ -426,6 +427,9 @@ function PuzzleCard({
           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1440px) 25vw, 320px"
           className="object-cover transition duration-700 group-hover:scale-[1.04]"
         />
+        <div className="absolute left-2.5 top-2.5">
+          <PuzzleStatusBadge puzzleUuid={puzzle.uuid} slug={puzzle.slug} />
+        </div>
         <span
           className={cn(
             'absolute right-2.5 top-2.5 rounded-full px-2.5 py-0.5 text-xs font-semibold shadow-sm',

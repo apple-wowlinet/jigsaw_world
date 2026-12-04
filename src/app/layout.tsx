@@ -5,6 +5,7 @@ import { Header } from '@/components/navigation/Header'
 import { ConditionalFooter } from '@/components/navigation/ConditionalFooter'
 import { ThemeProvider } from '@/components/theme/ThemeProvider'
 import { AuthProvider } from '@/components/auth/AuthProvider'
+import { PuzzleStatusProvider } from '@/components/puzzle/PuzzleStatusProvider'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
 import {
   DEFAULT_SOCIAL_IMAGE,
@@ -96,13 +97,15 @@ export default function RootLayout({
       <body className="font-sans">
         <ThemeProvider>
           <AuthProvider>
-            <div className="min-h-screen flex flex-col">
-              <Header />
-              <main className="flex-1">
-                {children}
-              </main>
-              <ConditionalFooter />
-            </div>
+            <PuzzleStatusProvider>
+              <div className="min-h-screen flex flex-col">
+                <Header />
+                <main className="flex-1">
+                  {children}
+                </main>
+                <ConditionalFooter />
+              </div>
+            </PuzzleStatusProvider>
           </AuthProvider>
         </ThemeProvider>
         <ClarityScript />

@@ -1245,3 +1245,33 @@ textarea:focus-visible {
   color: #cbd5e1;
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
+
+/* ===== Play Focus Mode & Textured Puzzle Mats ===== */
+html[data-play-focus='true'] header[data-site-header='true'] {
+  display: none;
+}
+
+.board-mat-felt {
+  background-color: #363940;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 45%, rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.28));
+  background-size: 14px 14px, 100% 100%;
+}
+
+.board-mat-baize {
+  background-color: #1d352a;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 45%, rgba(74, 114, 89, 0.25), rgba(10, 22, 16, 0.45));
+  background-size: 16px 16px, 100% 100%;
+}
+
+.board-mat-linen {
+  background-color: #efe8da;
+  background-image:
+    linear-gradient(90deg, rgba(133, 123, 105, 0.05) 1px, transparent 1px),
+    linear-gradient(rgba(133, 123, 105, 0.05) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 45%, rgba(255, 255, 255, 0.55), transparent 72%);
+  background-size: 18px 18px, 18px 18px, 100% 100%;
+}

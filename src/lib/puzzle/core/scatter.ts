@@ -206,6 +206,7 @@ export interface ScatterParams {
   subjectW: number;
   subjectH: number;
   rand?: () => number;
+  preserveOrder?: boolean;
 }
 
 export function scatter(params: ScatterParams): void {
@@ -257,11 +258,13 @@ export function scatter(params: ScatterParams): void {
     return false;
   };
 
-  /* ---- 顺序：seeded shuffle，每次散布布局不同 ---- */
+  /* ---- 顺序：默认 seeded shuffle；按颜色排序时保持传入顺序 ---- */
   const order = pieces.slice();
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
+  if (!params.preserveOrder) {
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
   }
 
   const commit = (

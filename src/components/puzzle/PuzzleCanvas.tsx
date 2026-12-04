@@ -14,16 +14,24 @@ import {
 } from 'react'
 import type { PieceChoice, PuzzleDebugInfo, SaveGameV6 } from '@/lib/puzzle/core/types'
 import type { SubjectData } from '@/lib/puzzle/core/subject'
-import type { PuzzleGame } from '@/lib/puzzle/render/pixi-renderer'
+import type { PuzzleGame, TrayPieceItem } from '@/lib/puzzle/render/pixi-renderer'
 
 export interface PuzzleCanvasHandle {
   scatter: (partial: boolean) => void
+  tidyUnsolved: (opts?: { edgesOnly?: boolean; sortByColor?: boolean }) => void
   setPreview: (show: boolean) => void
   setEdgesOnly: (enabled: boolean) => void
+  setTrayMode: (enabled: boolean) => void
+  getTrayItems: () => TrayPieceItem[]
+  drawPieceThumbnail: (pieceId: number, canvas: HTMLCanvasElement) => boolean
+  takePieceFromTray: (pieceId: number, clientX?: number, clientY?: number) => boolean
+  setDropToTrayHandler: (handler: ((clientX: number, clientY: number) => boolean) | null) => void
+  rotateSelected: (dir?: 1 | -1) => void
   setPaused: (paused: boolean) => void
   zoomIn: () => void
   zoomOut: () => void
   fitWorld: () => void
+  resize: () => void
   getSave: (elapsed: number) => SaveGameV6 | null
   isComplete: () => boolean
   getMoves: () => number
@@ -43,6 +51,7 @@ export interface PuzzleCanvasProps {
   onComplete?: () => void
   onMove?: (moves: number) => void
   onDirty?: () => void
+  onTrayChange?: () => void
   onReady?: () => void
   className?: string
 }
@@ -81,6 +90,7 @@ export const PuzzleCanvas = forwardRef<PuzzleCanvasHandle, PuzzleCanvasProps>(
             onComplete: () => cbRef.current.onComplete?.(),
             onMove: (moves) => cbRef.current.onMove?.(moves),
             onDirty: () => cbRef.current.onDirty?.(),
+            onTrayChange: () => cbRef.current.onTrayChange?.(),
           },
         })
         if (token.cancelled) {
@@ -117,12 +127,22 @@ export const PuzzleCanvas = forwardRef<PuzzleCanvasHandle, PuzzleCanvasProps>(
 
     useImperativeHandle(ref, () => ({
       scatter: (partial) => gameRef.current?.scatter(partial),
+      tidyUnsolved: (opts) => gameRef.current?.tidyUnsolved(opts),
       setPreview: (show) => gameRef.current?.setPreview(show),
       setEdgesOnly: (enabled) => gameRef.current?.setEdgesOnly(enabled),
+      setTrayMode: (enabled) => gameRef.current?.setTrayMode(enabled),
+      getTrayItems: () => gameRef.current?.getTrayItems() ?? [],
+      drawPieceThumbnail: (id, canvas) => gameRef.current?.drawPieceThumbnail(id, canvas) ?? false,
+      takePieceFromTray: (id, cx, cy) => gameRef.current?.takePieceFromTray(id, cx, cy) ?? false,
+      setDropToTrayHandler: (handler) => {
+        if (gameRef.current) gameRef.current.onDragRelease = handler ?? undefined
+      },
+      rotateSelected: (dir = 1) => gameRef.current?.rotateSelected(dir),
       setPaused: (paused) => gameRef.current?.setPaused(paused),
       zoomIn: () => gameRef.current?.zoomBy(1.2),
       zoomOut: () => gameRef.current?.zoomBy(1 / 1.2),
       fitWorld: () => gameRef.current?.fitWorld(),
+      resize: () => gameRef.current?.resize(),
       getSave: (elapsed) => gameRef.current?.getSave(elapsed) ?? null,
       isComplete: () => gameRef.current?.core.complete ?? false,
       getMoves: () => gameRef.current?.core.moves ?? 0,

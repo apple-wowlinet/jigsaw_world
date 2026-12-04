@@ -114,16 +114,78 @@ export function bakeAtlas(
     };
   }
 
-  // 每页提取 alpha 通道（整页一次 getImageData，立即释放 RGBA）
-  for (const page of pages) {
+  // 每页提取 alpha 通道并计算每块主色调排序键（一次 getImageData 顺带完成）
+  const piecesByPage = new Map<number, Piece[]>();
+  for (const p of order) {
+    if (!p.atlasRef) continue;
+    const list = piecesByPage.get(p.atlasRef.page) ?? [];
+    list.push(p);
+    piecesByPage.set(p.atlasRef.page, list);
+  }
+
+  for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
+    const page = pages[pageIdx];
     const g = page.canvas.getContext('2d', { willReadFrequently: true })!;
     const data = g.getImageData(0, 0, PAGE, PAGE).data;
     const alpha = new Uint8Array(PAGE * PAGE);
     for (let i = 0, j = 3; i < alpha.length; i++, j += 4) alpha[i] = data[j];
     page.alpha = alpha;
+
+    for (const p of piecesByPage.get(pageIdx) ?? []) {
+      p.colorSort = computePieceColorSort(data, p.atlasRef!, PAGE);
+    }
   }
 
   return { pages, bakeDpr };
+}
+
+function computePieceColorSort(
+  rgba: Uint8ClampedArray,
+  ref: NonNullable<Piece['atlasRef']>,
+  pageSize: number
+): number {
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  let count = 0;
+  const xEnd = Math.min(pageSize, ref.frameX + ref.frameW);
+  const yEnd = Math.min(pageSize, ref.frameY + ref.frameH);
+
+  for (let y = ref.frameY; y < yEnd; y += 4) {
+    const rowOffset = y * pageSize;
+    for (let x = ref.frameX; x < xEnd; x += 4) {
+      const idx = (rowOffset + x) * 4;
+      if (rgba[idx + 3] <= 128) continue;
+      rSum += rgba[idx];
+      gSum += rgba[idx + 1];
+      bSum += rgba[idx + 2];
+      count++;
+    }
+  }
+
+  if (count === 0) return 15000;
+  const r = rSum / count / 255;
+  const g = gSum / count / 255;
+  const b = bSum / count / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const v = max;
+  const s = max === 0 ? 0 : d / max;
+
+  if (s < 0.16) {
+    return 10000 + Math.round(v * 1000);
+  }
+
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+
+  const hueBucket = Math.floor((((h % 360) + 360) % 360) / 15);
+  return hueBucket * 1000 + Math.round(v * 500) + Math.round(s * 100);
 }
 
 /** 单块绘制到 atlas 槽位（复用原 paintPiece 流程） */

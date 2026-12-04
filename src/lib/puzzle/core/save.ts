@@ -83,7 +83,7 @@ export function restore(core: PuzzleCore, save: SaveGameV6): boolean {
 
   core.moves = save.moves;
   core.rotationEnabled = save.rot;
-  core.invalidateZOrder();
+  core.rebalanceZOrder();
   // 完成状态由最大组推导
   core.complete = core.pieces.length > 0 &&
     core.pieces[0].group !== null &&

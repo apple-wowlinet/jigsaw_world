@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { SafeImage } from '@/components/ui/SafeImage'
+import { PuzzleStatusBadge } from '@/components/ui/PuzzleStatusBadge'
 import Link from 'next/link'
 import { ArrowRight, Puzzle } from 'lucide-react'
 import type { PublicPuzzle } from '@/lib/data/public'
@@ -77,6 +78,9 @@ export function RecommendationsSection({ puzzles }: { puzzles: PublicPuzzle[] })
                   sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1440px) 25vw, 320px"
                   className="object-cover transition duration-700 group-hover:scale-[1.04]"
                 />
+                <div className="absolute left-2.5 top-2.5">
+                  <PuzzleStatusBadge puzzleUuid={item.uuid} slug={item.slug} />
+                </div>
               </div>
               <div className="px-1.5 pb-1.5 pt-3">
                 <h3 className="font-display text-[19px] font-semibold leading-tight text-foreground transition-colors group-hover:text-accent">
@@ -132,6 +136,9 @@ export function RecommendationsSection({ puzzles }: { puzzles: PublicPuzzle[] })
                   sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1440px) 25vw, 320px"
                   className="object-cover transition duration-700 group-hover:scale-[1.04]"
                 />
+                <div className="absolute left-2.5 top-2.5">
+                  <PuzzleStatusBadge puzzleUuid={item.uuid} slug={item.slug} />
+                </div>
                 <span className="absolute right-2.5 top-2.5 rounded-full bg-white/95 px-2.5 py-0.5 text-xs font-bold text-[#3c382e] shadow-md">
                   {item.piece_count}
                 </span>

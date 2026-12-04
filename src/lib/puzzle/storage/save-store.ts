@@ -38,10 +38,17 @@ export function loadSave(puzzleId: string, nop: number): SaveGameV6 | null {
   }
 }
 
+function notifySavesChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('jw:saves-changed'));
+  }
+}
+
 export function storeSave(puzzleId: string, save: SaveGameV6) {
   try {
     const storedSave: StoredSaveGameV6 = { ...save, savedAt: Date.now() };
     localStorage.setItem(saveKey(puzzleId, save.nop), JSON.stringify(storedSave));
+    notifySavesChanged();
   } catch {
     // 容量满/隐私模式：静默失败
   }
@@ -50,6 +57,7 @@ export function storeSave(puzzleId: string, save: SaveGameV6) {
 export function clearSave(puzzleId: string, nop: number) {
   try {
     localStorage.removeItem(saveKey(puzzleId, nop));
+    notifySavesChanged();
   } catch {
     /* ignore */
   }
@@ -67,6 +75,7 @@ export function clearPuzzleSaves(puzzleId: string) {
     }
 
     for (const key of keys) localStorage.removeItem(key);
+    if (keys.length > 0) notifySavesChanged();
   } catch {
     /* ignore */
   }

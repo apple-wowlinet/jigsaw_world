@@ -64,8 +64,8 @@ class SfxEngine {
     }
   }
 
-  /** 吸附音：60ms 三角波 880→1320Hz + 噪声咔哒 */
-  snap() {
+  /** 吸附音：60ms 三角波 880→1320Hz + 噪声咔哒；大拼组带沉厚和弦共振 */
+  snap(groupSize = 2) {
     if (!this.ctx || !this.master || this._muted) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
@@ -80,6 +80,20 @@ class SfxEngine {
     osc.connect(og).connect(this.master);
     osc.start(t);
     osc.stop(t + 0.1);
+
+    if (groupSize >= 4) {
+      const warm = ctx.createOscillator();
+      warm.type = 'sine';
+      const baseFreq = Math.max(260, 440 - Math.min(groupSize, 32) * 3);
+      warm.frequency.setValueAtTime(baseFreq, t);
+      warm.frequency.exponentialRampToValueAtTime(baseFreq * 1.33, t + 0.09);
+      const wg = ctx.createGain();
+      wg.gain.setValueAtTime(0.14, t);
+      wg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      warm.connect(wg).connect(this.master);
+      warm.start(t);
+      warm.stop(t + 0.15);
+    }
 
     // 噪声咔哒（10ms）
     const len = Math.floor(ctx.sampleRate * 0.012);

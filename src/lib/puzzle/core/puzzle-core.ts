@@ -34,6 +34,8 @@ export class PuzzleCore {
   alphaAt: AlphaAtFn | null = null;
   private zOrderDirty = true;
   private zSorted: Piece[] = [];
+  private groupTouchSeq = 0;
+  private groupTouchMap = new WeakMap<Group, number>();
 
   drag: {
     piece: Piece;
@@ -93,6 +95,7 @@ export class PuzzleCore {
   }
 
   isPieceVisible(p: Piece): boolean {
+    if (p.inTray) return false;
     if (!this.edgesOnly) return true;
     if (p.group) return p.group.pieces.some((m) => m.isEdge);
     return p.isEdge;
@@ -107,13 +110,16 @@ export class PuzzleCore {
     let fixed: Piece[];
     if (partial) {
       toScatter = this.pieces.filter(
-        (p) => !p.hasMoved && (!p.group || p.group.pieces.length === 1)
+        (p) => !p.inTray && !p.hasMoved && (!p.group || p.group.pieces.length === 1)
       );
-      fixed = this.pieces.filter((p) => toScatter.indexOf(p) === -1);
+      fixed = this.pieces.filter((p) => !p.inTray && toScatter.indexOf(p) === -1);
     } else {
       toScatter = this.pieces;
       fixed = [];
-      for (const p of this.pieces) p.group = null;
+      for (const p of this.pieces) {
+        p.group = null;
+        p.inTray = false;
+      }
     }
     for (const p of toScatter) {
       if (!p.group || p.group.pieces.length !== 1) p.group = new Group([p]);
@@ -130,7 +136,44 @@ export class PuzzleCore {
       subjectW: this.subject!.width,
       subjectH: this.subject!.height,
     });
-    this.invalidateZOrder();
+    this.rebalanceZOrder();
+  }
+
+  /**
+   * 整理/排序未拼合的单块（含已拖拽过的散块），避开已拼合拼组并按色系排列。
+   */
+  tidyUnsolved(opts: { edgesOnly?: boolean; sortByColor?: boolean } = {}): boolean {
+    const toTidy = this.pieces.filter(
+      (p) =>
+        !p.inTray &&
+        (!p.group || p.group.pieces.length === 1) &&
+        (!opts.edgesOnly || p.isEdge)
+    );
+    if (toTidy.length === 0) return false;
+
+    const tidySet = new Set(toTidy);
+    const fixed = this.pieces.filter((p) => !p.inTray && !tidySet.has(p));
+
+    if (opts.sortByColor) {
+      toTidy.sort((a, b) => (a.colorSort ?? 0) - (b.colorSort ?? 0));
+    }
+
+    for (const p of toTidy) {
+      if (!p.group || p.group.pieces.length !== 1) p.group = new Group([p]);
+      p.state = PieceState.FREE;
+    }
+
+    scatter({
+      pieces: toTidy,
+      fixed,
+      W: this.W,
+      H: this.H,
+      subjectW: this.subject!.width,
+      subjectH: this.subject!.height,
+      preserveOrder: Boolean(opts.sortByColor),
+    });
+    this.rebalanceZOrder();
+    return true;
   }
 
   /* ---------------- 拾取与拖拽 ---------------- */
@@ -201,19 +244,42 @@ export class PuzzleCore {
     if (d.moved) {
       this.moves++;
       for (const p of d.group.pieces) p.hasMoved = true;
-      this.snapGroup(d.group);
+      const settled = this.snapGroup(d.group);
+      this.rebalanceZOrder(settled);
       this.events.onMove?.();
       this.events.onProgress?.(this.percent());
       return true;
     }
+    this.rebalanceZOrder(d.group);
     return false;
   }
 
   /* ---------------- 分组操作 ---------------- */
 
   raiseGroup(group: Group) {
-    let z = ++this.zCounter * 10;
+    this.groupTouchMap.set(group, ++this.groupTouchSeq);
+    let z = 1_000_000_000 + ++this.zCounter * 10;
     for (const p of group.pieces) p.z = z++;
+    this.invalidateZOrder();
+  }
+
+  /**
+   * 防遮挡分层：大拼组自动沉底，小拼组与单块永远浮在上方；同尺寸按最近操作先后排序。
+   */
+  rebalanceZOrder(priorityGroup?: Group) {
+    if (priorityGroup) {
+      this.groupTouchMap.set(priorityGroup, ++this.groupTouchSeq);
+    }
+    const groups = this.uniqueGroups();
+    groups.sort((a, b) => {
+      const sizeDiff = b.pieces.length - a.pieces.length;
+      if (sizeDiff !== 0) return sizeDiff;
+      return (this.groupTouchMap.get(a) ?? 0) - (this.groupTouchMap.get(b) ?? 0);
+    });
+    let z = 10;
+    for (const g of groups) {
+      for (const p of g.pieces) p.z = z++;
+    }
     this.invalidateZOrder();
   }
 
@@ -316,7 +382,11 @@ export class PuzzleCore {
       joins++;
     }
     if (joins) {
-      if (firstSnap) this.events.onSnap?.(firstSnap);
+      if (firstSnap) {
+        firstSnap.groupSize = active.pieces.length;
+        firstSnap.joins = joins;
+        this.events.onSnap?.(firstSnap);
+      }
       this.events.onProgress?.(this.percent());
     }
     if (!this.complete && active.pieces.length === this.pieces.length) {

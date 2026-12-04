@@ -59,7 +59,7 @@ export function Header() {
   }
 
   return (
-    <header className="sticky top-0 z-50 glass border-b border-border">
+    <header data-site-header="true" className="sticky top-0 z-50 glass border-b border-border">
       <div className="max-w-[1380px] mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           {/* Logo */}

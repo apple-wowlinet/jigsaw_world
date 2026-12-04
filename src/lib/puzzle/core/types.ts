@@ -79,6 +79,8 @@ export interface Piece {
   sort: number;
   group: Group | null;
   hasMoved: boolean;
+  inTray?: boolean;
+  colorSort?: number;
   state: PieceState;
   atlasRef: AtlasRef | null;
   neighbors: Piece[];
@@ -93,6 +95,8 @@ export interface SnapEvent {
   jointX: number; // 接缝中点（世界坐标）
   jointY: number;
   horizontal: boolean; // 接缝是否为水平方向排列（左右相邻）
+  groupSize?: number;
+  joins?: number;
 }
 
 export interface PuzzleEvents {

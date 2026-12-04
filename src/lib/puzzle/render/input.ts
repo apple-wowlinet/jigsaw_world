@@ -17,6 +17,7 @@ interface PointerInfo {
 
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_DIST = 24;
+const TOUCH_LIFT_PX = 40;
 
 export class InputController {
   private canvas: HTMLCanvasElement;
@@ -27,6 +28,8 @@ export class InputController {
   private pinchDist = 0;
   private lastTap = { time: 0, x: 0, y: 0 };
   private lastScreenPt: { x: number; y: number } | null = null;
+  private isTouchDrag = false;
+  private touchLifted = false;
 
   private onPointerDown = (e: PointerEvent) => this.pointerDown(e);
   private onPointerMove = (e: PointerEvent) => this.pointerMove(e);
@@ -108,6 +111,8 @@ export class InputController {
           this.cancelDrag();
           this.pointers.delete(e.pointerId);
           this.mode = 'idle';
+          this.isTouchDrag = false;
+          this.touchLifted = false;
           this.lastTap = { time: 0, x: 0, y: 0 };
           this.game.rotateGroupAnimated(piece, 1);
           return;
@@ -115,11 +120,15 @@ export class InputController {
         this.lastTap = { time: now, x: sp.x, y: sp.y };
       }
       this.mode = 'drag';
+      this.isTouchDrag = e.pointerType === 'touch';
+      this.touchLifted = false;
       this.dragBefore = null;
       this.game.markDirty();
       sfx.pick();
     } else {
       this.mode = 'pan';
+      this.isTouchDrag = false;
+      this.touchLifted = false;
     }
   }
 
@@ -145,8 +154,16 @@ export class InputController {
     }
 
     if (this.mode === 'drag') {
-      const w = this.game.viewport.toWorld(sp.x, sp.y);
-      if (this.game.core.pointerMove(w.x, w.y)) this.game.markDirty();
+      const liftY = this.isTouchDrag && this.touchLifted ? TOUCH_LIFT_PX : 0;
+      const w = this.game.viewport.toWorld(sp.x, sp.y - liftY);
+      if (this.game.core.pointerMove(w.x, w.y)) {
+        if (this.isTouchDrag && !this.touchLifted && this.game.core.drag?.moved) {
+          this.touchLifted = true;
+          const lifted = this.game.viewport.toWorld(sp.x, sp.y - TOUCH_LIFT_PX);
+          this.game.core.pointerMove(lifted.x, lifted.y);
+        }
+        this.game.markDirty();
+      }
     } else if (this.mode === 'pan') {
       this.game.viewport.panBy(sp.x - info.sx, sp.y - info.sy);
       this.game.markDirty();
@@ -165,15 +182,28 @@ export class InputController {
       return;
     }
     if (this.mode === 'drag') {
-      // 记录 up 前位置以做吸附回弹动画
-      const group = this.game.core.drag?.group;
-      const before = group
-        ? new Map(group.pieces.map((p) => [p, { x: p.x, y: p.y }]))
-        : null;
-      this.game.core.pointerUp();
-      if (before) this.game.animateModelJump(before);
-      this.game.markDirty();
+      const drag = this.game.core.drag;
+      if (
+        drag &&
+        drag.moved &&
+        drag.group.pieces.length === 1 &&
+        this.game.onDragRelease?.(e.clientX, e.clientY)
+      ) {
+        this.cancelDrag();
+        this.game.returnPieceToTray(drag.piece);
+      } else {
+        // 记录 up 前位置以做吸附回弹动画
+        const group = drag?.group;
+        const before = group
+          ? new Map(group.pieces.map((p) => [p, { x: p.x, y: p.y }]))
+          : null;
+        this.game.core.pointerUp();
+        if (before) this.game.animateModelJump(before);
+        this.game.markDirty();
+      }
     }
+    this.isTouchDrag = false;
+    this.touchLifted = false;
     if (this.pointers.size === 0) this.mode = 'idle';
   }
 

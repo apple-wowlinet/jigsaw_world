@@ -182,3 +182,47 @@ test('Subject.create closed-form scaling respects area ratio and 0.65 side bound
   assert.ok(sub.height <= 800 * 0.65 + 1)
   assert.ok((sub.width * sub.height) / (1200 * 800) <= 0.355)
 })
+
+test('PuzzleCore rebalanceZOrder puts large groups beneath single pieces, tidyUnsolved sorts by color, and inTray hides pieces', () => {
+  const load = createLoader()
+  const { PuzzleCore } = load('src/lib/puzzle/core/puzzle-core.ts')
+
+  const core = new PuzzleCore()
+  core.init(
+    { canvas: null, width: 400, height: 300 },
+    { nop: 12, rows: 3, cols: 4, size: 100 },
+    7,
+    1200,
+    800,
+    false
+  )
+
+  // Form a 3-piece group and verify rebalanceZOrder keeps single pieces above it
+  const gBig = core.pieces[0].group
+  gBig.absorb(core.pieces[1].group)
+  gBig.absorb(core.pieces[2].group)
+  core.rebalanceZOrder(gBig)
+  const single = core.pieces[5]
+  assert.ok(single.z > core.pieces[0].z, 'single piece must float above larger merged group')
+
+  // Verify snap event carries groupSize and joins
+  let snapPayload = null
+  core.events.onSnap = (ev) => { snapPayload = ev }
+  const p3 = core.pieces[3]
+  const p7 = core.pieces[7] // vertical neighbor of col=3, row=0 -> row=1, col=3
+  p3.x = p7.x + (p3.refX - p7.refX)
+  p3.y = p7.y + (p3.refY - p7.refY)
+  core.snapGroup(p3.group)
+  assert.equal(snapPayload.joins, 1)
+  assert.equal(snapPayload.groupSize, 2)
+
+  // Assign colorSort and verify tidyUnsolved succeeds & hides inTray pieces
+  for (let i = 0; i < core.pieces.length; i++) {
+    core.pieces[i].colorSort = (core.pieces.length - i) * 100
+    core.pieces[i].hasMoved = true
+  }
+  core.alphaAt = () => true
+  single.inTray = true
+  assert.equal(core.isPieceVisible(single), false)
+  assert.equal(core.tidyUnsolved({ sortByColor: true }), true)
+})

@@ -39,6 +39,14 @@ export interface GameCallbacks {
   onMove?: (moves: number) => void;
   /** 任何会改变存档的操作后触发（防抖自动存档用） */
   onDirty?: () => void;
+  onTrayChange?: () => void;
+}
+
+export interface TrayPieceItem {
+  id: number;
+  isEdge: boolean;
+  colorSort: number;
+  angle: number;
 }
 
 export interface CreateGameOptions {
@@ -68,6 +76,7 @@ export class PuzzleGame {
   viewport!: Viewport;
   tweens = new TweenRunner();
   paused = false;
+  onDragRelease?: (clientX: number, clientY: number) => boolean;
 
   private atlas: AtlasResult | null = null;
   private views = new Map<Piece, PieceView>();
@@ -171,9 +180,10 @@ export class PuzzleGame {
         this.callbacks.onDirty?.();
       },
       onSnap: (e: SnapEvent) => {
-        sfx.snap();
+        sfx.snap(e.groupSize);
         this.markDirty();
         this.indicator?.show(e, this.viewport.scale);
+        this.callbacks.onTrayChange?.();
       },
       onMove: () => {
         this.markDirty();
@@ -374,6 +384,162 @@ export class PuzzleGame {
     this.markDirty();
   }
 
+  tidyUnsolved(opts?: { edgesOnly?: boolean; sortByColor?: boolean }) {
+    const before = new Map(
+      this.core.pieces.map((p) => [p, { x: p.x, y: p.y }])
+    );
+    if (!this.core.tidyUnsolved(opts)) return;
+    for (const [piece, pos] of before) {
+      if (piece.x === pos.x && piece.y === pos.y) continue;
+      const view = this.views.get(piece);
+      if (!view) continue;
+      this.tweens.kill(view);
+      view.dx = pos.x - piece.x;
+      view.dy = pos.y - piece.y;
+      this.tweens.to(
+        view as unknown as Record<string, number>,
+        { dx: 0, dy: 0 },
+        380,
+        easeOutQuad
+      );
+    }
+    this.markDirty();
+    this.callbacks.onDirty?.();
+  }
+
+  setTrayMode(enabled: boolean) {
+    if (enabled) {
+      for (const p of this.core.pieces) {
+        if (!p.group || p.group.pieces.length === 1) {
+          p.inTray = true;
+        }
+      }
+    } else {
+      for (const p of this.core.pieces) {
+        p.inTray = false;
+      }
+      this.core.rebalanceZOrder();
+    }
+    this.markDirty();
+    this.callbacks.onTrayChange?.();
+  }
+
+  returnPieceToTray(piece: Piece) {
+    piece.inTray = true;
+    this.markDirty();
+    this.callbacks.onTrayChange?.();
+  }
+
+  takePieceFromTray(pieceId: number, clientX?: number, clientY?: number): boolean {
+    const piece = this.core.pieces.find((p) => p.id === pieceId && p.inTray);
+    if (!piece) return false;
+    piece.inTray = false;
+    if (!piece.group) this.core.rebalanceZOrder();
+
+    if (clientX !== undefined && clientY !== undefined && this.app) {
+      const rect = this.app.canvas.getBoundingClientRect();
+      const w = this.viewport.toWorld(clientX - rect.left, clientY - rect.top);
+      piece.x = w.x;
+      piece.y = w.y;
+      if (piece.group) this.core.keepInBounds(piece.group);
+      piece.hasMoved = true;
+      this.core.moves++;
+      if (piece.group) {
+        const settled = this.core.snapGroup(piece.group);
+        this.core.rebalanceZOrder(settled);
+      }
+    } else if (this.app) {
+      const center = this.viewport.toWorld(
+        this.app.screen.width / 2,
+        this.app.screen.height / 2
+      );
+      piece.x = center.x + (Math.random() - 0.5) * 56;
+      piece.y = center.y + (Math.random() - 0.5) * 56;
+      if (piece.group) {
+        this.core.keepInBounds(piece.group);
+        this.core.rebalanceZOrder(piece.group);
+      }
+      piece.hasMoved = true;
+    }
+
+    sfx.pick();
+    this.markDirty();
+    this.callbacks.onMove?.(this.core.moves);
+    this.callbacks.onProgress?.(this.core.percent());
+    this.callbacks.onDirty?.();
+    this.callbacks.onTrayChange?.();
+    return true;
+  }
+
+  getTrayItems(): TrayPieceItem[] {
+    return this.core.pieces
+      .filter((p) => p.inTray)
+      .map((p) => ({
+        id: p.id,
+        isEdge: p.isEdge,
+        colorSort: p.colorSort ?? 0,
+        angle: p.angle,
+      }));
+  }
+
+  drawPieceThumbnail(pieceId: number, canvas: HTMLCanvasElement): boolean {
+    if (!this.atlas) return false;
+    const piece = this.core.pieces.find((p) => p.id === pieceId);
+    const ref = piece?.atlasRef;
+    if (!piece || !ref) return false;
+    const page = this.atlas.pages[ref.page];
+    if (!page) return false;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const cw = canvas.width;
+    const ch = canvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+
+    const pad = 6;
+    const availW = Math.max(1, cw - pad * 2);
+    const availH = Math.max(1, ch - pad * 2);
+    const rotated = piece.angle === 90 || piece.angle === 270;
+    const drawW = rotated ? ref.frameH : ref.frameW;
+    const drawH = rotated ? ref.frameW : ref.frameH;
+    const scale = Math.min(availW / drawW, availH / drawH);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(cw / 2, ch / 2);
+    ctx.rotate((piece.angle * Math.PI) / 180);
+    ctx.drawImage(
+      page.canvas,
+      ref.frameX,
+      ref.frameY,
+      ref.frameW,
+      ref.frameH,
+      (-ref.frameW * scale) / 2,
+      (-ref.frameH * scale) / 2,
+      ref.frameW * scale,
+      ref.frameH * scale
+    );
+    ctx.restore();
+    return true;
+  }
+
+  rotateSelected(dir: 1 | -1 = 1) {
+    if (!this.core.rotationEnabled || this.core.complete) return;
+    let target = this.core.drag?.piece ?? null;
+    if (!target) {
+      let bestZ = -Infinity;
+      for (const p of this.core.pieces) {
+        if (!this.core.isPieceVisible(p)) continue;
+        if (p.z > bestZ) {
+          bestZ = p.z;
+          target = p;
+        }
+      }
+    }
+    if (target) this.rotateGroupAnimated(target, dir);
+  }
+
   zoomBy(factor: number) {
     if (!this.app) return;
     this.viewport.zoomAt(this.app.screen.width / 2, this.app.screen.height / 2, factor);
@@ -496,6 +662,7 @@ export class PuzzleGame {
 
   resize() {
     if (!this.app) return;
+    this.app.resize();
     this.viewport.resize(
       this.app.screen.width,
       this.app.screen.height,

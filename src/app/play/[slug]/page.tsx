@@ -7,6 +7,7 @@ import {
   Play, Pause, RotateCcw, Clock, Shuffle, Eye, EyeOff,
   ChevronLeft, ChevronRight, Star, X, Volume2, VolumeX, RefreshCw, Info,
   Frame, Image as ImageIcon, Maximize2, Palette, ZoomIn, ZoomOut,
+  Sparkles, PanelBottom, Maximize, Minimize, RotateCw,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -23,6 +24,7 @@ import {
 } from '@/lib/puzzle/core/subject'
 import type { PieceChoice, SaveGameV6 } from '@/lib/puzzle/core/types'
 import { PuzzleCanvas, type PuzzleCanvasHandle } from '@/components/puzzle/PuzzleCanvas'
+import { PieceTray } from '@/components/puzzle/PieceTray'
 import { ResumeDialog } from '@/components/puzzle/ResumeDialog'
 import { clearPuzzleSaves, loadSave, storeSave, clearSave, getRotationPref, setRotationPref } from '@/lib/puzzle/storage/save-store'
 import { getImage } from '@/lib/puzzle/storage/image-store'
@@ -99,7 +101,10 @@ function PlayPuzzleContent() {
   const [showPreview, setShowPreview] = useState(true)
   const [edgesOnly, setEdgesOnly] = useState(false)
   const [showMiniPreview, setShowMiniPreview] = useState(false)
-  const [boardSurface, setBoardSurface] = useState<'default' | 'light' | 'dark'>('default')
+  const [boardSurface, setBoardSurface] = useState<'default' | 'felt' | 'baize' | 'linen'>('default')
+  const [focusMode, setFocusMode] = useState(false)
+  const [trayOpen, setTrayOpen] = useState(false)
+  const [trayVersion, setTrayVersion] = useState(0)
   const [showRestartConfirm, setShowRestartConfirm] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [customTitle, setCustomTitle] = useState<string | null>(null)
@@ -125,7 +130,9 @@ function PlayPuzzleContent() {
   const [pendingSave, setPendingSave] = useState<SaveGameV6 | null>(null)
   const [resumeCandidate, setResumeCandidate] = useState<SaveGameV6 | null>(null)
 
+  const pageWrapRef = useRef<HTMLDivElement>(null)
   const canvasWrapRef = useRef<HTMLDivElement>(null)
+  const trayRef = useRef<HTMLDivElement>(null)
   const gameRef = useRef<PuzzleCanvasHandle>(null)
   const imgRef = useRef<HTMLImageElement | ImageBitmap | null>(null)
   const baseSizeRef = useRef({ w: 0, h: 0 }) // 自动尺寸（档位计算基准）
@@ -764,12 +771,98 @@ function PlayPuzzleContent() {
         gameRef.current?.fitWorld()
       } else if (event.key === 'e' || event.key === 'E') {
         setEdgesOnly((v) => !v)
+      } else if (event.key === 't' || event.key === 'T') {
+        setTrayOpen((v) => !v)
       }
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [isCompleted, isReady, resumeCandidate, showRestartConfirm, togglePause])
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('jw:board-surface')
+      if (saved === 'default' || saved === 'felt' || saved === 'baize' || saved === 'linen') {
+        setBoardSurface(saved)
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const cycleBoardSurface = useCallback(() => {
+    setBoardSurface((current) => {
+      const next =
+        current === 'default'
+          ? 'felt'
+          : current === 'felt'
+            ? 'baize'
+            : current === 'baize'
+              ? 'linen'
+              : 'default'
+      try {
+        localStorage.setItem('jw:board-surface', next)
+      } catch {
+        /* ignore */
+      }
+      return next
+    })
+  }, [])
+
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      const next = !prev
+      if (next) {
+        document.documentElement.dataset.playFocus = 'true'
+        if (!document.fullscreenElement) {
+          void pageWrapRef.current?.requestFullscreen?.().catch(() => undefined)
+        }
+      } else {
+        delete document.documentElement.dataset.playFocus
+        if (document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => undefined)
+        }
+      }
+      requestAnimationFrame(() => gameRef.current?.resize())
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement && document.documentElement.dataset.playFocus === 'true') {
+        requestAnimationFrame(() => gameRef.current?.resize())
+      }
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange)
+      delete document.documentElement.dataset.playFocus
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isReady) return
+    gameRef.current?.setTrayMode(trayOpen)
+    gameRef.current?.setDropToTrayHandler(
+      trayOpen
+        ? (_clientX, clientY) => {
+            const rect = trayRef.current?.getBoundingClientRect()
+            return Boolean(rect && clientY >= rect.top)
+          }
+        : null
+    )
+    setTrayVersion((v) => v + 1)
+    const raf = requestAnimationFrame(() => gameRef.current?.resize())
+    return () => cancelAnimationFrame(raf)
+  }, [trayOpen, isReady])
+
+  const trayItems = useMemo(() => {
+    void trayVersion
+    if (!trayOpen || !isReady) return []
+    return gameRef.current?.getTrayItems() ?? []
+  }, [trayOpen, isReady, trayVersion])
 
   useEffect(() => {
     if (!isCompleted || isCustom || !puzzle) return
@@ -903,7 +996,13 @@ function PlayPuzzleContent() {
   }
 
   return (
-    <div className="h-[calc(100dvh-4rem)] bg-muted dark:bg-[#08080c] flex flex-col overflow-hidden">
+    <div
+      ref={pageWrapRef}
+      className={cn(
+        'bg-muted dark:bg-[#08080c] flex flex-col overflow-hidden',
+        focusMode ? 'h-[100dvh]' : 'h-[calc(100dvh-4rem)]'
+      )}
+    >
       {/* Game Header */}
       <header className="bg-card dark:bg-[#13131a] border-b border-border dark:border-white/10 px-4 sm:px-6 py-2">
         <h1 className="sr-only">{puzzle.title}</h1>
@@ -1088,16 +1187,14 @@ function PlayPuzzleContent() {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() =>
-                  setBoardSurface((s) => (s === 'default' ? 'light' : s === 'light' ? 'dark' : 'default'))
-                }
+                onClick={cycleBoardSurface}
                 className={cn(
                   'border border-transparent transition-all',
                   boardSurface !== 'default'
                     ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
                     : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
                 )}
-                title={`Board surface: ${boardSurface} (click to cycle)`}
+                title={`Board mat: ${boardSurface} (click to cycle)`}
               >
                 <Palette className="h-4 w-4" />
               </Button>
@@ -1105,11 +1202,55 @@ function PlayPuzzleContent() {
               <Button
                 variant="ghost"
                 size="icon"
+                onClick={() => gameRef.current?.tidyUnsolved({ edgesOnly, sortByColor: true })}
+                disabled={!isReady || isCompleted || trayOpen}
+                className="bg-secondary/60 text-foreground border border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10 transition-all"
+                title={trayOpen ? 'Close tray to organize pieces on board' : 'Organize & color-sort loose pieces'}
+              >
+                <Sparkles className="h-4 w-4" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setTrayOpen((v) => !v)}
+                disabled={!isReady || isCompleted}
+                className={cn(
+                  'border border-transparent transition-all',
+                  trayOpen
+                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
+                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
+                )}
+                title="Toggle piece tray (T)"
+                aria-pressed={trayOpen}
+              >
+                <PanelBottom className="h-4 w-4" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
                 onClick={() => gameRef.current?.scatter(true)}
                 className="bg-secondary/60 text-foreground border border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10 transition-all"
-                title="Scatter unsolved pieces"
+                title="Scatter untouched pieces"
               >
                 <Shuffle className="h-4 w-4" />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={toggleFocusMode}
+                className={cn(
+                  'border border-transparent transition-all',
+                  focusMode
+                    ? 'bg-primary/10 text-primary border-primary/30 dark:bg-primary/20 dark:text-primary dark:border-primary/40 hover:bg-primary/20 dark:hover:bg-primary/30'
+                    : 'bg-secondary/60 text-foreground border-border/60 dark:bg-white/[0.06] dark:text-white dark:border-white/10 hover:bg-secondary dark:hover:bg-white/10'
+                )}
+                title={focusMode ? 'Exit focus mode' : 'Focus / fullscreen mode'}
+                aria-pressed={focusMode}
+              >
+                {focusMode ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
               </Button>
 
               {!isPlaying ? (
@@ -1144,16 +1285,19 @@ function PlayPuzzleContent() {
       </header>
 
       {/* Game Area */}
-      <div className="flex-1 min-h-0 overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <div
           ref={canvasWrapRef}
           className={cn(
-            'relative w-full h-full min-h-0 rounded-2xl shadow-lg overflow-hidden transition-colors',
-            boardSurface === 'light'
-              ? 'bg-[#f4efe6]'
-              : boardSurface === 'dark'
-                ? 'bg-[#16181f]'
-                : 'bg-card dark:bg-[#13131a]'
+            'relative flex-1 w-full min-h-0 overflow-hidden transition-colors',
+            !trayOpen && 'rounded-b-2xl shadow-lg',
+            boardSurface === 'felt'
+              ? 'board-mat-felt'
+              : boardSurface === 'baize'
+                ? 'board-mat-baize'
+                : boardSurface === 'linen'
+                  ? 'board-mat-linen'
+                  : 'bg-card dark:bg-[#13131a]'
           )}
         >
           <PuzzleCanvas
@@ -1170,6 +1314,7 @@ function PlayPuzzleContent() {
             onComplete={handleComplete}
             onMove={setMoves}
             onDirty={scheduleSave}
+            onTrayChange={() => setTrayVersion((v) => v + 1)}
             onReady={handleReady}
           />
 
@@ -1204,6 +1349,17 @@ function PlayPuzzleContent() {
               >
                 <ZoomIn className="h-4 w-4" />
               </button>
+              {rotationOn && (
+                <button
+                  type="button"
+                  onClick={() => gameRef.current?.rotateSelected(1)}
+                  aria-label="Rotate piece clockwise"
+                  title="Rotate active piece (R)"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border-l border-border/60 pl-1 text-foreground transition-colors hover:bg-secondary dark:border-white/10 dark:hover:bg-white/10"
+                >
+                  <RotateCw className="h-4 w-4" />
+                </button>
+              )}
             </div>
           )}
 
@@ -1453,6 +1609,22 @@ function PlayPuzzleContent() {
             </div>
           )}
         </div>
+
+        {/* 底部可折叠拼块托盘 */}
+        {trayOpen && isReady && !isCompleted && (
+          <PieceTray
+            trayRef={trayRef}
+            items={trayItems}
+            edgesOnly={edgesOnly}
+            drawThumbnail={(pieceId, canvas) =>
+              gameRef.current?.drawPieceThumbnail(pieceId, canvas) ?? false
+            }
+            onTakePiece={(pieceId, cx, cy) => {
+              gameRef.current?.takePieceFromTray(pieceId, cx, cy)
+            }}
+            onClose={() => setTrayOpen(false)}
+          />
+        )}
       </div>
     </div>
   )
