@@ -19,7 +19,7 @@ function TrayThumb({
   pieceId,
   angle,
   drawThumbnail,
-  size = 128,
+  size = 176,
   className,
 }: {
   pieceId: number
@@ -143,9 +143,9 @@ export function PieceTray({
     <>
       <div
         ref={trayRef}
-        className="relative z-[950] border-t border-border bg-card/95 px-3 py-2 shadow-[0_-10px_30px_-18px_rgba(30,22,12,0.45)] backdrop-blur-md dark:border-white/10 dark:bg-[#13131a]/95 sm:px-5"
+        className="relative z-[950] border-t border-border bg-card/95 px-2.5 py-1.5 shadow-[0_-10px_30px_-18px_rgba(30,22,12,0.45)] backdrop-blur-md dark:border-white/10 dark:bg-[#13131a]/95 sm:px-4"
       >
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <div
               role="group"
@@ -229,7 +229,7 @@ export function PieceTray({
         </div>
 
         {visibleItems.length === 0 ? (
-          <div className="flex h-16 items-center justify-center gap-2 text-xs text-muted-foreground sm:h-[72px]">
+          <div className="flex h-[76px] items-center justify-center gap-2 text-xs text-muted-foreground sm:h-[88px]">
             <Sparkles className="h-4 w-4 text-accent" />
             <span>
               {items.length === 0
@@ -240,20 +240,20 @@ export function PieceTray({
             </span>
           </div>
         ) : (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
+          <div className="flex items-center gap-1.5 overflow-x-auto px-0.5 py-1 [scrollbar-width:thin]">
             {visibleItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onPointerDown={(event) => startDrag(item, event)}
-                className="group relative flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-panel/80 p-1 transition-all hover:border-accent/60 hover:bg-card active:scale-95 dark:border-white/10 dark:bg-white/[0.04] sm:h-[72px] sm:w-[72px]"
+                className="group relative flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-lg border border-border/50 bg-secondary/35 p-0.5 transition-all hover:border-primary/60 hover:bg-card hover:shadow-sm active:scale-95 dark:border-white/10 dark:bg-white/[0.04] sm:h-[88px] sm:w-[88px]"
                 title="Tap to place on board or drag upward"
               >
                 <TrayThumb
                   pieceId={item.id}
                   angle={item.angle}
                   drawThumbnail={drawThumbnail}
-                  className="pointer-events-none h-full w-full"
+                  className="pointer-events-none h-full w-full transition-transform duration-150 group-hover:scale-[1.06]"
                 />
               </button>
             ))}
@@ -264,14 +264,14 @@ export function PieceTray({
       {dragGhost && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed z-[2000] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-accent/40 bg-card/85 p-1.5 shadow-2xl backdrop-blur-sm"
+          className="pointer-events-none fixed z-[2000] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-accent/40 bg-card/85 p-1 shadow-2xl backdrop-blur-sm"
           style={{ left: dragGhost.x, top: dragGhost.y }}
         >
           <TrayThumb
             pieceId={dragGhost.id}
             angle={dragGhost.angle}
             drawThumbnail={drawThumbnail}
-            className="h-16 w-16"
+            className="h-20 w-20"
           />
         </div>
       )}

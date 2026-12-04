@@ -80,6 +80,10 @@ export class PuzzleGame {
 
   private atlas: AtlasResult | null = null;
   private views = new Map<Piece, PieceView>();
+  private thumbCropCache = new Map<
+    number,
+    { sx: number; sy: number; sw: number; sh: number }
+  >();
   private piecesLayer = new Container();
   private fxLayer = new Container();
   private previewLayer = new Container();
@@ -253,6 +257,7 @@ export class PuzzleGame {
   private buildSprites() {
     for (const view of this.views.values()) view.sprite.destroy();
     this.views.clear();
+    this.thumbCropCache.clear();
     this.piecesLayer.removeChildren();
     if (!this.atlas) return;
 
@@ -493,6 +498,66 @@ export class PuzzleGame {
       }));
   }
 
+  private getPieceThumbCrop(
+    pieceId: number,
+    page: AtlasResult['pages'][number],
+    ref: NonNullable<Piece['atlasRef']>
+  ): { sx: number; sy: number; sw: number; sh: number } {
+    const cached = this.thumbCropCache.get(pieceId);
+    if (cached) return cached;
+
+    const fallback = {
+      sx: ref.frameX,
+      sy: ref.frameY,
+      sw: ref.frameW,
+      sh: ref.frameH,
+    };
+    const pageW = page.canvas.width;
+    const pageH = page.canvas.height;
+    if (pageW <= 0 || pageH <= 0 || page.alpha.length !== pageW * pageH) {
+      this.thumbCropCache.set(pieceId, fallback);
+      return fallback;
+    }
+
+    const x0 = Math.max(0, ref.frameX);
+    const y0 = Math.max(0, ref.frameY);
+    const x1 = Math.min(pageW - 1, ref.frameX + ref.frameW - 1);
+    const y1 = Math.min(pageH - 1, ref.frameY + ref.frameH - 1);
+    if (x0 > x1 || y0 > y1) {
+      this.thumbCropCache.set(pieceId, fallback);
+      return fallback;
+    }
+
+    let minX = x1 + 1;
+    let minY = y1 + 1;
+    let maxX = x0 - 1;
+    let maxY = y0 - 1;
+    for (let y = y0; y <= y1; y++) {
+      const rowOffset = y * pageW;
+      for (let x = x0; x <= x1; x++) {
+        if (page.alpha[rowOffset + x] > 8) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (minX > maxX || minY > maxY) {
+      this.thumbCropCache.set(pieceId, fallback);
+      return fallback;
+    }
+
+    const sx = Math.max(x0, minX - 1);
+    const sy = Math.max(y0, minY - 1);
+    const ex = Math.min(x1, maxX + 1);
+    const ey = Math.min(y1, maxY + 1);
+    const crop = { sx, sy, sw: ex - sx + 1, sh: ey - sy + 1 };
+    this.thumbCropCache.set(pieceId, crop);
+    return crop;
+  }
+
   drawPieceThumbnail(pieceId: number, canvas: HTMLCanvasElement): boolean {
     if (!this.atlas) return false;
     const piece = this.core.pieces.find((p) => p.id === pieceId);
@@ -507,12 +572,13 @@ export class PuzzleGame {
     const ch = canvas.height;
     ctx.clearRect(0, 0, cw, ch);
 
-    const pad = 6;
+    const crop = this.getPieceThumbCrop(pieceId, page, ref);
+    const pad = 3;
     const availW = Math.max(1, cw - pad * 2);
     const availH = Math.max(1, ch - pad * 2);
     const rotated = piece.angle === 90 || piece.angle === 270;
-    const drawW = rotated ? ref.frameH : ref.frameW;
-    const drawH = rotated ? ref.frameW : ref.frameH;
+    const drawW = rotated ? crop.sh : crop.sw;
+    const drawH = rotated ? crop.sw : crop.sh;
     const scale = Math.min(availW / drawW, availH / drawH);
 
     ctx.save();
@@ -522,14 +588,14 @@ export class PuzzleGame {
     ctx.rotate((piece.angle * Math.PI) / 180);
     ctx.drawImage(
       page.canvas,
-      ref.frameX,
-      ref.frameY,
-      ref.frameW,
-      ref.frameH,
-      (-ref.frameW * scale) / 2,
-      (-ref.frameH * scale) / 2,
-      ref.frameW * scale,
-      ref.frameH * scale
+      crop.sx,
+      crop.sy,
+      crop.sw,
+      crop.sh,
+      (-crop.sw * scale) / 2,
+      (-crop.sh * scale) / 2,
+      crop.sw * scale,
+      crop.sh * scale
     );
     ctx.restore();
     return true;
@@ -729,6 +795,7 @@ export class PuzzleGame {
       this.atlas = null;
     }
     this.views.clear();
+    this.thumbCropCache.clear();
   }
 }
 
