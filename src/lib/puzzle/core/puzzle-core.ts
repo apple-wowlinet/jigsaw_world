@@ -149,7 +149,7 @@ export class PuzzleCore {
   }
 
   isPieceVisible(p: Piece): boolean {
-    if (p.inTray) return false;
+    if (p.inTray && (!p.group || p.group.pieces.length === 1)) return false;
     if (!this.edgesOnly) return true;
     if (p.group) return p.group.pieces.some((m) => m.isEdge);
     return p.isEdge;
@@ -389,8 +389,9 @@ export class PuzzleCore {
       err: number;
     } | null = null;
     for (const piece of group.pieces) {
+      if (!this.isPieceVisible(piece)) continue;
       for (const other of piece.neighbors) {
-        if (!other || other.group === group) continue;
+        if (!other || other.group === group || !this.isPieceVisible(other)) continue;
         if (piece.angle !== other.angle) continue;
         const expected = Utils.rotate(
           piece.refX - other.refX,

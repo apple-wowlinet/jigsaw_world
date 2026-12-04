@@ -68,6 +68,9 @@ export class Group {
       if (this.pieces.indexOf(p) === -1) this.pieces.push(p);
       p.group = this;
     }
+    if (this.pieces.length > 1) {
+      for (const p of this.pieces) p.inTray = false;
+    }
     return this;
   }
 }

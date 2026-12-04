@@ -441,13 +441,16 @@ export class PuzzleGame {
   }
 
   returnPieceToTray(piece: Piece) {
+    if (piece.group && piece.group.pieces.length > 1) return;
     piece.inTray = true;
     this.markDirty();
     this.callbacks.onTrayChange?.();
   }
 
   takePieceFromTray(pieceId: number, clientX?: number, clientY?: number): boolean {
-    const piece = this.core.pieces.find((p) => p.id === pieceId && p.inTray);
+    const piece = this.core.pieces.find(
+      (p) => p.id === pieceId && p.inTray && (!p.group || p.group.pieces.length === 1)
+    );
     if (!piece) return false;
     piece.inTray = false;
     if (!piece.group) this.core.rebalanceZOrder();
@@ -489,7 +492,7 @@ export class PuzzleGame {
 
   getTrayItems(): TrayPieceItem[] {
     return this.core.pieces
-      .filter((p) => p.inTray)
+      .filter((p) => p.inTray && (!p.group || p.group.pieces.length === 1))
       .map((p) => ({
         id: p.id,
         isEdge: p.isEdge,

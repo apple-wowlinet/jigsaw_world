@@ -226,3 +226,58 @@ test('PuzzleCore rebalanceZOrder puts large groups beneath single pieces, tidyUn
   assert.equal(core.isPieceVisible(single), false)
   assert.equal(core.tidyUnsolved({ sortByColor: true }), true)
 })
+
+test('PuzzleCore findSnap ignores inTray and edgesOnly-hidden neighbors', () => {
+  const load = createLoader()
+  const { PuzzleCore } = load('src/lib/puzzle/core/puzzle-core.ts')
+
+  const core = new PuzzleCore()
+  core.init(
+    { canvas: null, width: 400, height: 300 },
+    { nop: 12, rows: 3, cols: 4, size: 100 },
+    11,
+    1200,
+    800,
+    false
+  )
+
+  // Case A: inTray piece stays completely isolated from snapping (in both directions)
+  const p0 = core.pieces[0]
+  const p1 = core.pieces[1]
+  p1.inTray = true
+  p0.x = p1.x + (p0.refX - p1.refX)
+  p0.y = p1.y + (p0.refY - p1.refY)
+  core.snapGroup(p0.group)
+  assert.notEqual(p0.group, p1.group, 'visible piece must not snap to an inTray neighbor')
+  core.snapGroup(p1.group)
+  assert.notEqual(p0.group, p1.group, 'inTray piece must not snap to a visible neighbor')
+  assert.equal(p0.group.pieces.length, 1)
+
+  p1.inTray = false
+  core.snapGroup(p0.group)
+  assert.equal(p0.group, p1.group, 'pieces should snap once neighbor leaves tray')
+  assert.equal(p0.group.pieces.length, 2)
+
+  // Defensive invariant: multi-piece groups stay visible and clear inTray on absorb
+  p0.inTray = true
+  assert.equal(core.isPieceVisible(p0), true, 'merged group piece must never disappear from board')
+  p0.group.absorb(core.pieces[2].group)
+  assert.equal(p0.inTray, false)
+
+  // Case B: interior piece hidden by edgesOnly does not snap in either direction
+  const interior = core.pieces.find((p) => !p.isEdge)
+  const edge = interior.neighbors.find((n) => n.isEdge)
+  assert.ok(interior && edge)
+
+  core.edgesOnly = true
+  edge.x = interior.x + (edge.refX - interior.refX)
+  edge.y = interior.y + (edge.refY - interior.refY)
+  core.snapGroup(edge.group)
+  assert.notEqual(edge.group, interior.group, 'edge piece must not snap to hidden interior neighbor')
+  core.snapGroup(interior.group)
+  assert.notEqual(edge.group, interior.group, 'hidden interior piece must not snap to edge neighbor')
+
+  core.edgesOnly = false
+  core.snapGroup(edge.group)
+  assert.equal(edge.group, interior.group, 'pieces should snap once edgesOnly is turned off')
+})
