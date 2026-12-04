@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import {
   Search,
   Menu,
   X,
-  Puzzle,
   Sparkles,
   Trophy,
   LayoutGrid,
@@ -88,7 +88,14 @@ export function Header() {
         <div className="flex items-center justify-between h-16">
           {/* Logo */}
           <Link href="/" className="flex items-center space-x-2 group">
-            <Puzzle className="h-7 w-7 text-foreground transition-transform duration-300 group-hover:rotate-12" />
+            <Image
+              src="https://img.spotdiffs.com/jigsaw/jigsaw_logo_final.png"
+              alt="JigsawWorld logo"
+              width={40}
+              height={40}
+              unoptimized
+              className="w-10 h-auto shrink-0 object-contain transition-transform duration-300 group-hover:rotate-6"
+            />
             <span className="font-display text-[26px] font-semibold leading-none tracking-tight text-foreground">
               Jigsaw<span className="text-accent">World</span>
             </span>
