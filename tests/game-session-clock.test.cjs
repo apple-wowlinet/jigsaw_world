@@ -44,7 +44,7 @@ function clockHarness(rpc) {
   const state = {
     now: 0, timer: 0, isPlaying: false, moves: 0, puzzleId: 'puzzle', result: null,
     timerStartRef: ref(0), timerLockedRef: ref(0), timerRunningRef: ref(false),
-    serverSessionRef: ref(null), serverStartRef: ref(null), serverAttemptRef: ref(0),
+    serverSessionRef: ref(null), pendingSessionIdRef: ref(null), serverStartRef: ref(null), serverAttemptRef: ref(0),
     serverClockQueueRef: ref(Promise.resolve()), gameRef: ref(null),
     performance: { now: () => state.now }, useCallback: (fn) => fn,
     setTimer: (value) => { state.timer = value },
@@ -108,6 +108,87 @@ test('pending start and slow pause RPC preserve pause/resume/finish order', asyn
   assert.equal(state.result.completion_time, 15)
 })
 
+test('syncServerClock safely no-ops when a pending resume resolves to null', async () => {
+  const calls = []
+  const state = clockHarness({
+    setGameSessionPaused: async (id, paused) => {
+      calls.push([id, paused])
+    },
+  })
+  state.serverStartRef.current = Promise.resolve(null)
+  state.callbacks.syncServerClock(true)
+  await new Promise(setImmediate)
+  assert.deepEqual(calls, [])
+  assert.equal(state.recordingState ?? null, null)
+})
+
+test('resumeGameSession calls resume_game_session RPC, validates response, and handles null/errors', async () => {
+  const rpcCalls = []
+  let rpcResponse = {
+    data: { session_id: 'session-123', elapsed_seconds: 240 },
+    error: null,
+  }
+
+  const supabase = {
+    rpc: async (name, args) => {
+      rpcCalls.push([name, args])
+      return rpcResponse
+    },
+  }
+
+  const exports = {}
+  const js = ts.transpile(fs.readFileSync(path.join(__dirname, '../src/lib/game-sessions.ts'), 'utf8'), { module: ts.ModuleKind.CommonJS })
+  vm.runInNewContext(js, { exports, require: () => ({ supabase }) })
+
+  const resumed = await exports.resumeGameSession({
+    sessionId: 'session-123',
+    puzzleId: 'puzzle-1',
+    pieceCount: 100,
+    rotationEnabled: false,
+    dailyChallengeId: null,
+    expectedElapsedSeconds: 245,
+  })
+  assert.equal(resumed?.sessionId, 'session-123')
+  assert.equal(resumed?.elapsedSeconds, 240)
+  assert.equal(
+    JSON.stringify(rpcCalls),
+    JSON.stringify([[
+      'resume_game_session',
+      {
+        p_session_id: 'session-123',
+        p_puzzle_id: 'puzzle-1',
+        p_piece_count: 100,
+        p_rotation_enabled: false,
+        p_daily_challenge_id: null,
+        p_max_unpaused_drift_seconds: 30,
+        p_expected_elapsed_seconds: 245,
+      },
+    ]])
+  )
+
+  rpcResponse = { data: null, error: null }
+  assert.equal(
+    await exports.resumeGameSession({
+      sessionId: 'expired-session',
+      puzzleId: 'puzzle-1',
+      pieceCount: 100,
+      rotationEnabled: false,
+    }),
+    null
+  )
+
+  rpcResponse = { data: null, error: new Error('network error') }
+  await assert.rejects(
+    exports.resumeGameSession({
+      sessionId: 'session-123',
+      puzzleId: 'puzzle-1',
+      pieceCount: 100,
+      rotationEnabled: false,
+    }),
+    /network error/
+  )
+})
+
 test('server excludes multiple pauses and finalization wait from completion, stars and records', {
   skip: !PGlite && 'Set PGLITE_MODULE_PATH to run PostgreSQL integration tests',
 }, async () => {
@@ -136,6 +217,8 @@ test('server excludes multiple pauses and finalization wait from completion, sta
     const pause = (id, value) => db.query('SELECT public.set_game_session_paused($1,$2)', [id, value])
     const row = async (id) => (await db.query('SELECT * FROM public.game_sessions WHERE id=$1', [id])).rows[0]
     const complete = async (id) => (await db.query('SELECT public.complete_game_session($1,30) AS result', [id])).rows[0].result
+    const resume = async (id, expected = null, pieces = 24, rot = false) =>
+      (await db.query('SELECT public.resume_game_session($1,$2,$3,$4,null,30,$5) AS result', [id, puzzle, pieces, rot, expected])).rows[0].result
     const id = await start()
     await pause(id, true)
     const firstPause = (await row(id)).paused_at
@@ -143,6 +226,18 @@ test('server excludes multiple pauses and finalization wait from completion, sta
     assert.equal((await row(id)).paused_at.toISOString(), firstPause.toISOString(), 'duplicate pause must not restart the pause')
     // Advance a minute of paused time without a real wait.
     await db.query("UPDATE public.game_sessions SET started_at=clock_timestamp()-interval '70 seconds', paused_at=clock_timestamp()-interval '60 seconds' WHERE id=$1", [id])
+    // Atomic resume clears paused_at and reports the server's active elapsed seconds.
+    const resumed = await resume(id)
+    assert.equal(resumed.session_id, id)
+    assert.ok(Math.abs(resumed.elapsed_seconds - 10) <= 1, 'atomic resume must exclude paused duration')
+    assert.equal((await row(id)).paused_at, null)
+    // Unpaused session with excessive drift rejects resume cleanly; within tolerance succeeds.
+    await db.query("UPDATE public.game_sessions SET started_at=clock_timestamp()-interval '500 seconds', paused_duration=interval '0 seconds', paused_at=null WHERE id=$1", [id])
+    assert.equal(await resume(id, 10), null, 'excessive unpaused drift must return null')
+    assert.ok(Math.abs((await resume(id, 490)).elapsed_seconds - 500) <= 1, 'unpaused within drift tolerance must resume')
+    assert.equal(await resume(id, null, 48), null, 'piece count mismatch must return null')
+    // Reset to simulate the multi-pause completion sequence cleanly.
+    await db.query("UPDATE public.game_sessions SET started_at=clock_timestamp()-interval '70 seconds', paused_duration=interval '0 seconds', paused_at=clock_timestamp()-interval '60 seconds' WHERE id=$1", [id])
     await pause(id, false)
     const duration = (await row(id)).paused_duration
     await pause(id, false)
@@ -172,8 +267,10 @@ test('server excludes multiple pauses and finalization wait from completion, sta
     const unauthorized = await start()
     await db.query("SELECT set_config('request.jwt.claim.sub', '30000000-0000-0000-0000-000000000003', false)")
     await assert.rejects(pause(unauthorized, true), /Active game session was not found/)
+    assert.equal(await resume(unauthorized), null, 'other user cannot resume session')
     await db.exec('SET ROLE anon')
     await assert.rejects(pause(unauthorized, true), /permission denied/)
+    await assert.rejects(resume(unauthorized), /permission denied/)
   } finally {
     await db.close()
   }

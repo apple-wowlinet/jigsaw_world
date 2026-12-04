@@ -7,6 +7,21 @@ export interface StartGameSessionInput {
   dailyChallengeId?: string | null
 }
 
+export interface ResumeGameSessionInput {
+  sessionId: string
+  puzzleId: string
+  pieceCount: number
+  rotationEnabled: boolean
+  dailyChallengeId?: string | null
+  expectedElapsedSeconds?: number | null
+  maxUnpausedDriftSeconds?: number
+}
+
+export interface ResumedGameSession {
+  sessionId: string
+  elapsedSeconds: number
+}
+
 export interface CompletedGameResult {
   session_id: string
   completion_time: number
@@ -35,6 +50,51 @@ export async function startGameSession({
   }
 
   return data
+}
+
+export async function resumeGameSession({
+  sessionId,
+  puzzleId,
+  pieceCount,
+  rotationEnabled,
+  dailyChallengeId = null,
+  expectedElapsedSeconds = null,
+  maxUnpausedDriftSeconds = 30,
+}: ResumeGameSessionInput): Promise<ResumedGameSession | null> {
+  const { data, error } = await supabase.rpc('resume_game_session', {
+    p_session_id: sessionId,
+    p_puzzle_id: puzzleId,
+    p_piece_count: pieceCount,
+    p_rotation_enabled: rotationEnabled,
+    p_daily_challenge_id: dailyChallengeId,
+    p_max_unpaused_drift_seconds: Math.max(0, Math.round(maxUnpausedDriftSeconds)),
+    p_expected_elapsed_seconds:
+      expectedElapsedSeconds === null || expectedElapsedSeconds === undefined
+        ? null
+        : Math.max(0, Math.round(expectedElapsedSeconds)),
+  })
+
+  if (error) throw error
+  if (data === null || data === undefined) return null
+
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('The server returned an invalid resumed session.')
+  }
+
+  const row = data as { session_id?: unknown; elapsed_seconds?: unknown }
+  if (
+    typeof row.session_id !== 'string' ||
+    !row.session_id ||
+    typeof row.elapsed_seconds !== 'number' ||
+    !Number.isFinite(row.elapsed_seconds)
+  ) {
+    throw new Error('The server returned an invalid resumed session.')
+  }
+
+  return {
+    sessionId: row.session_id,
+    elapsedSeconds: Math.max(0, Math.round(row.elapsed_seconds)),
+  }
 }
 
 export async function checkpointGameSession(

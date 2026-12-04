@@ -36,6 +36,7 @@ import {
   abandonGameSession,
   checkpointGameSession,
   completeGameSession,
+  resumeGameSession,
   startGameSession,
   setGameSessionPaused,
   type CompletedGameResult,
@@ -155,12 +156,16 @@ function PlayPuzzleContent() {
   const timerLockedRef = useRef(0)
   const timerRunningRef = useRef(false)
   const isCompletedRef = useRef(false)
+  const hasProgressRef = useRef(false)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const serverSessionRef = useRef<string | null>(null)
-  const serverStartRef = useRef<Promise<string> | null>(null)
+  const pendingSessionIdRef = useRef<string | null>(null)
+  const serverStartRef = useRef<Promise<string | null> | null>(null)
   const serverAttemptRef = useRef(0)
   const serverClockQueueRef = useRef<Promise<void>>(Promise.resolve())
   const lastCheckpointRef = useRef({ sessionId: '', progress: 0, at: 0 })
+  const flushSaveRef = useRef<() => void>(() => {})
+  const syncServerClockRef = useRef<(paused: boolean) => void>(() => {})
 
   useEffect(() => {
     isCompletedRef.current = isCompleted
@@ -268,7 +273,7 @@ function PlayPuzzleContent() {
     const attempt = serverAttemptRef.current
     const request = serverClockQueueRef.current.then(async () => {
       const sessionId = await session
-      if (attempt !== serverAttemptRef.current) return
+      if (!sessionId || attempt !== serverAttemptRef.current) return
       await setGameSessionPaused(sessionId, paused)
     })
     serverClockQueueRef.current = request
@@ -283,6 +288,7 @@ function PlayPuzzleContent() {
     serverAttemptRef.current += 1
     const sessionId = serverSessionRef.current
     serverSessionRef.current = null
+    pendingSessionIdRef.current = null
     serverStartRef.current = null
     serverClockQueueRef.current = Promise.resolve()
     lastCheckpointRef.current = { sessionId: '', progress: 0, at: 0 }
@@ -292,6 +298,21 @@ function PlayPuzzleContent() {
       void abandonGameSession(sessionId).catch((error) => {
         console.error('Failed to abandon game session:', error)
       })
+    }
+  }, [])
+
+  const detachAndPauseSession = useCallback(() => {
+    serverAttemptRef.current += 1
+    const sessionId = serverSessionRef.current
+    serverSessionRef.current = null
+    pendingSessionIdRef.current = null
+    serverStartRef.current = null
+    serverClockQueueRef.current = Promise.resolve()
+    lastCheckpointRef.current = { sessionId: '', progress: 0, at: 0 }
+    setServerResult(null)
+
+    if (sessionId) {
+      void setGameSessionPaused(sessionId, true).catch(() => undefined)
     }
   }, [])
 
@@ -307,9 +328,10 @@ function PlayPuzzleContent() {
     const save = game.getSave(currentElapsed())
     if (!save) return
 
-    storeSave(puzzleId, save)
-
     const sessionId = serverSessionRef.current
+    const persistedSessionId = sessionId ?? pendingSessionIdRef.current
+    storeSave(puzzleId, persistedSessionId ? { ...save, sessionId: persistedSessionId } : save)
+
     const checkpointProgress = game.getPercent()
     const now = Date.now()
     const checkpoint = lastCheckpointRef.current
@@ -468,6 +490,7 @@ function PlayPuzzleContent() {
       setResumeCandidate(null)
       return
     }
+    pendingSessionIdRef.current = save.sessionId ?? null
     setSeed(save.seed)
     setRotationOn(isDaily ? false : save.rot)
     setPendingSave(save)
@@ -476,15 +499,19 @@ function PlayPuzzleContent() {
   }, [resumeCandidate, choices, applyChoice, isDaily])
 
   const restartFresh = useCallback(() => {
+    if (resumeCandidate?.sessionId && user && !isCustom) {
+      void abandonGameSession(resumeCandidate.sessionId).catch(() => undefined)
+    }
     const savedNop = resumeCandidate?.nop
     if (savedNop) clearSave(puzzleId, savedNop)
+    pendingSessionIdRef.current = null
     setPendingSave(null)
     setResumeCandidate(null)
     setRecordingState('waiting')
     setSeed((Math.random() * 1e9) | 0)
     const freshChoice = choices.find((c) => c.nop === savedNop) ?? choices[0]
     if (freshChoice) applyChoice(freshChoice)
-  }, [resumeCandidate, choices, puzzleId, applyChoice])
+  }, [resumeCandidate, user, isCustom, choices, puzzleId, applyChoice])
 
   /* ---------------- 游戏事件 ---------------- */
 
@@ -492,8 +519,70 @@ function PlayPuzzleContent() {
     if (!puzzle || !choice || serverSessionRef.current || serverStartRef.current) return
     if (authLoading) return
 
-    if (isCustom || !user || pendingSave) {
+    if (isCustom || !user) {
       setRecordingState('local')
+      return
+    }
+
+    if (pendingSave) {
+      if (!pendingSave.sessionId) {
+        setRecordingState('local')
+        return
+      }
+
+      const attempt = ++serverAttemptRef.current
+      setRecordingState('connecting')
+
+      const resumeRequest = resumeGameSession({
+        sessionId: pendingSave.sessionId,
+        puzzleId: puzzle.id,
+        pieceCount: choice.nop,
+        rotationEnabled: isDaily ? false : rotationOn,
+        dailyChallengeId,
+        expectedElapsedSeconds: pendingSave.elapsed,
+      })
+      const startRequest = resumeRequest.then(
+        (resumed) => resumed?.sessionId ?? null,
+        () => null
+      )
+      serverStartRef.current = startRequest
+      if (!timerRunningRef.current) syncServerClock(true)
+
+      try {
+        const resumed = await resumeRequest
+        if (attempt !== serverAttemptRef.current) {
+          if (resumed) {
+            void setGameSessionPaused(resumed.sessionId, true).catch(() => undefined)
+          }
+          return
+        }
+        if (!resumed) {
+          pendingSessionIdRef.current = null
+          setRecordingState('local')
+          return
+        }
+
+        serverSessionRef.current = resumed.sessionId
+        pendingSessionIdRef.current = resumed.sessionId
+        lastCheckpointRef.current = {
+          sessionId: resumed.sessionId,
+          progress: gameRef.current?.getPercent() ?? 0,
+          at: Date.now(),
+        }
+        timerLockedRef.current = resumed.elapsedSeconds * 1000
+        if (timerRunningRef.current) {
+          timerStartRef.current = performance.now()
+        }
+        setTimer(resumed.elapsedSeconds)
+        setRecordingState('recording')
+        flushSave()
+      } catch (error) {
+        if (attempt !== serverAttemptRef.current) return
+        console.error('Failed to resume trusted game session:', error)
+        setRecordingState('failed')
+      } finally {
+        if (serverStartRef.current === startRequest) serverStartRef.current = null
+      }
       return
     }
 
@@ -517,8 +606,12 @@ function PlayPuzzleContent() {
       }
 
       serverSessionRef.current = sessionId
+      pendingSessionIdRef.current = sessionId
       lastCheckpointRef.current = { sessionId, progress: 0, at: Date.now() }
       setRecordingState('recording')
+      if (gameRef.current && (gameRef.current.getMoves() > 0 || gameRef.current.getPercent() > 0)) {
+        flushSave()
+      }
     } catch (error) {
       if (attempt !== serverAttemptRef.current) return
       console.error('Failed to start trusted game session:', error)
@@ -530,6 +623,7 @@ function PlayPuzzleContent() {
     authLoading,
     choice,
     dailyChallengeId,
+    flushSave,
     isCustom,
     isDaily,
     pendingSave,
@@ -597,6 +691,7 @@ function PlayPuzzleContent() {
     setTimer(localElapsed)
     pauseClock()
     syncServerClock(true)
+    pendingSessionIdRef.current = null
     clearPuzzleSaves(puzzleId)
 
     if (serverSessionRef.current || serverStartRef.current) {
@@ -608,8 +703,17 @@ function PlayPuzzleContent() {
 
   const rebuildWithChoice = useCallback(
     (c: PieceChoice) => {
-      if (choice) flushSave() // 换档前先落盘当前档
-      abandonActiveSession()
+      const hasProgress = Boolean(
+        choice &&
+        gameRef.current &&
+        (gameRef.current.getMoves() > 0 || gameRef.current.getPercent() > 0)
+      )
+      if (hasProgress) {
+        flushSave() // 换档前先落盘当前档并保留服务端会话
+        detachAndPauseSession()
+      } else {
+        abandonActiveSession()
+      }
       pauseClock()
       setRecordingState('waiting')
       setIsCompleted(false)
@@ -621,15 +725,17 @@ function PlayPuzzleContent() {
       // 该档若有存档则恢复，否则新开
       const existing = loadSave(puzzleId, c.nop)
       if (existing) {
+        pendingSessionIdRef.current = existing.sessionId ?? null
         setSeed(existing.seed)
         setPendingSave(existing)
       } else {
+        pendingSessionIdRef.current = null
         setSeed((Math.random() * 1e9) | 0)
         setPendingSave(null)
       }
       applyChoice(c)
     },
-    [choice, flushSave, abandonActiveSession, pauseClock, puzzleId, applyChoice]
+    [choice, flushSave, detachAndPauseSession, abandonActiveSession, pauseClock, puzzleId, applyChoice]
   )
 
   const navigateToPieceCount = useCallback((nop: number, replace = false) => {
@@ -749,6 +855,12 @@ function PlayPuzzleContent() {
   }, [isPlaying, pauseClock, flushSave, syncServerClock])
 
   useEffect(() => {
+    flushSaveRef.current = flushSave
+    syncServerClockRef.current = syncServerClock
+    hasProgressRef.current = moves > 0 || progress > 0
+  }, [flushSave, syncServerClock, moves, progress])
+
+  useEffect(() => {
     const onHide = () => {
       if (document.visibilityState === 'hidden') {
         flushSave()
@@ -759,14 +871,36 @@ function PlayPuzzleContent() {
         }
       }
     }
+    const onPageHide = () => {
+      flushSave()
+      if (timerRunningRef.current && !isCompletedRef.current) {
+        syncServerClock(true)
+        pauseClock()
+        gameRef.current?.setPaused(true)
+      }
+    }
     window.addEventListener('visibilitychange', onHide)
-    window.addEventListener('pagehide', flushSave)
+    window.addEventListener('pagehide', onPageHide)
     return () => {
       window.removeEventListener('visibilitychange', onHide)
-      window.removeEventListener('pagehide', flushSave)
+      window.removeEventListener('pagehide', onPageHide)
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     }
   }, [flushSave, pauseClock, syncServerClock])
+
+  useEffect(() => {
+    return () => {
+      if (isCompletedRef.current) return
+      if (hasProgressRef.current) {
+        flushSaveRef.current()
+        if (timerRunningRef.current) {
+          syncServerClockRef.current(true)
+        }
+      } else if (serverSessionRef.current) {
+        void abandonGameSession(serverSessionRef.current).catch(() => undefined)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1754,7 +1888,7 @@ function PlayPuzzleContent() {
                               : serverResult
                                 ? 'Completion recorded. Rotation games are not ranked.'
                                 : pendingSave
-                                  ? 'Resumed local games are not ranked. Start a new game to set a record.'
+                                  ? 'Resumed local games without a server session are not ranked. Start a new game to set a record.'
                                   : 'This game is not eligible for the leaderboard.'}
                         {serverResult?.ranked && (
                           <Link href={`/puzzle/${puzzle.slug}?pieces=${pieceCount}`} className="ml-2 font-semibold text-primary underline">

@@ -124,6 +124,7 @@ export interface SaveGameV6 {
   rot: boolean; // 旋转模式
   elapsed: number; // 已用秒数
   moves: number;
+  sessionId?: string;
   pieces: SavePieceV6[];
 }
 
